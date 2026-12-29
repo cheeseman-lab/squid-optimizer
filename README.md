@@ -23,7 +23,7 @@ On the cluster:
 
 ```bash
 eval "$(conda shell.bash hook)" && conda activate brieflow_zion
-cd /lab/barcheese01/mdiberna/squid-optimizer
+cd /lab/ops_analysis_ssd/test_matteo/squid_otto3/squid-optimizer
 export PYTHONPATH=src
 ```
 

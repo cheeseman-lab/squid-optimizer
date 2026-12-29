@@ -167,7 +167,7 @@ this scope: A 30–33%, C 11–13%, G 27–31%, T 23–33%, against A 57% in his
 
 Zion plate 1, wells A1–A3, cycles 1–12, imaged on this Squid at 4x with the old settings
 (G/T 120 ms gain 16, A/C 100 ms gain 16), run through brieflow SBS end to end:
-`/lab/ops_analysis_ssd/test_matteo/zion-squid-analysis/analysis`.
+`/lab/ops_analysis_ssd/test_matteo/squid_otto3/zion-squid-analysis/analysis`.
 
 - 5.17M nuclei segmented, 1.23M (24%) with a read at `threshold_peaks` 200.
 - **4.2% of cells with a read match a library 12-mer exactly** (shuffled barcodes: 0.2%).
@@ -229,14 +229,14 @@ Reference scores from this repo are in `REFERENCE.md`.
 
 | What | Where |
 |---|---|
-| Otto3 validation scripts and outputs | `/lab/ops_analysis_ssd/test_matteo/Otto3/analysis` |
+| Otto3 validation scripts and outputs | `/lab/ops_analysis_ssd/test_matteo/squid_otto3/Otto3/analysis` |
 | Before/after outputs (72 fields) | `.../Otto3/analysis/out_bf_zion4x_r1_r2b` |
-| Squid Zion brieflow run | `/lab/ops_analysis_ssd/test_matteo/zion-squid-analysis/analysis` |
+| Squid Zion brieflow run | `/lab/ops_analysis_ssd/test_matteo/squid_otto3/zion-squid-analysis/analysis` |
 | Its config (4x Squid SBS params) | `.../zion-squid-analysis/analysis/config/config.yml` |
 | Zion library | `.../zion-squid-analysis/analysis/config/barcode_library.tsv` |
 | Zion Squid raw data, cycles 1–12 | `/lab/ops_data/zion/plate_1/input_sbs_squid` |
 | KC's Squid test acquisitions | `/lab/cheeseman_scratch/squid_imaging/KC/` |
-| Squid configs copied off the scope | `/lab/ops_analysis_ssd/test_matteo/Otto3/squid_config/` |
+| Squid configs copied off the scope | `/lab/ops_analysis_ssd/test_matteo/squid_otto3/Otto3/squid_config/` |
 | Whitney (Blainey-lab Squid) analysis | `/lab/ops_analysis_hdd/cheeseman/whitney-analysis` |
 
 Whitney was imaged on the other Squid, in the Blainey lab. It is not evidence about this scope.
