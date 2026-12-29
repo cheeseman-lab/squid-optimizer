@@ -17,7 +17,9 @@ import numpy as np
 
 from squid_optimizer import BASES
 from squid_optimizer.call import CallParams, segment
+from squid_optimizer.check import focus_metric
 from squid_optimizer.io import list_fields, load_field, pick_fields
+from squid_optimizer.objective import evaluate_sbs_objective, sbs_rank_key
 from squid_optimizer.phenotype import (
     SAT_LIMIT as PHENO_SAT_LIMIT,
 )
@@ -28,31 +30,39 @@ from squid_optimizer.phenotype import (
     list_phenotype_fields,
     load_phenotype_field,
 )
-from squid_optimizer.snr import (
-    SAT_LIMIT as SBS_SAT_LIMIT,
-)
-from squid_optimizer.snr import (
-    advise as advise_sbs,
-)
-from squid_optimizer.snr import (
-    channel_features,
-    unmixed_metrics,
-)
+from squid_optimizer.snr import channel_features
 from squid_optimizer.web.live_squid import SquidClient, run_live_optimization
 from squid_optimizer.web.visuals import render_phenotype_preview, render_sbs_preview
 
 STATIC_DIR = Path(__file__).parent / "static"
-DEFAULT_OUT_ROOT = (
-    Path(os.environ.get("SQUID_OPTIMIZER_OUT", "/home/cephla/Desktop/squid_optimizer/out"))
-    / "ui_runs"
-)
-BOOKMARKS = [
-    ("matteo_opt", "/home/cephla/Documents/matteo_opt"),
-    ("Documents", "/home/cephla/Documents"),
-    ("Imaging", "/home/cephla/Desktop/Imaging"),
-    ("UI Live Runs", str(DEFAULT_OUT_ROOT)),
-    ("Desktop", "/home/cephla/Desktop"),
-]
+DEFAULT_OUT_ROOT = Path(os.environ.get("SQUID_OPTIMIZER_OUT", Path.cwd() / "out")) / "ui_runs"
+
+
+def _default_bookmarks() -> list[tuple[str, str]]:
+    """Build clickable folder bookmarks from env vars and existing home directories."""
+    home = Path.home()
+    items: list[tuple[str, str]] = []
+    data_dir = os.environ.get("SQUID_OPTIMIZER_DATA_DIR")
+    if data_dir:
+        items.append(("Data", str(Path(data_dir).expanduser())))
+    items.extend(
+        [
+            ("Documents", str(home / "Documents")),
+            ("Imaging", str(home / "Desktop" / "Imaging")),
+            ("UI Live Runs", str(DEFAULT_OUT_ROOT)),
+            ("Desktop", str(home / "Desktop")),
+            ("Home", str(home)),
+            ("Working Dir", str(Path.cwd())),
+        ]
+    )
+    seen: set[str] = set()
+    out: list[tuple[str, str]] = []
+    for label, path in items:
+        if path not in seen and Path(path).is_dir():
+            seen.add(path)
+            out.append((label, path))
+    return out
+
 
 _JOBS: dict[str, dict] = {}
 _JOB_STOPS: dict[str, threading.Event] = {}
@@ -102,9 +112,10 @@ def _inspect_acq_dir(p: Path) -> dict | None:
 
 
 def _browse_path(raw_path: str | None) -> dict:
-    p = Path(raw_path or "/home/cephla/Documents").expanduser()
+    fallback = os.environ.get("SQUID_OPTIMIZER_DATA_DIR") or str(Path.home() / "Documents")
+    p = Path(raw_path or fallback).expanduser()
     if not p.exists() or not p.is_dir():
-        p = Path("/home/cephla/Documents")
+        p = Path.home() if Path.home().is_dir() else Path.cwd()
     p = p.resolve()
     entries = []
     try:
@@ -123,7 +134,7 @@ def _browse_path(raw_path: str | None) -> dict:
             }
         )
     here_acq = _inspect_acq_dir(p)
-    bmarks = [{"label": lbl, "path": bp} for lbl, bp in BOOKMARKS if Path(bp).exists()]
+    bmarks = [{"label": lbl, "path": bp} for lbl, bp in _default_bookmarks()]
     return {
         "path": str(p),
         "parent": str(p.parent) if p.parent != p else None,
@@ -167,11 +178,12 @@ def _run_sbs_job(job_id: str, payload: dict) -> None:
                     progress=f"{name}: field {f_idx + 1}/{len(fields)} ({well}_{fov})",
                 )
                 data = load_field(acq, well, fov)
-                feat = channel_features(data, params)
+                nuc = segment(data[0], params) if preview_b64 is None else None
+                feat = channel_features(data, params, nuclei=nuc)
+                feat["focus"] = focus_metric(data[0])
                 if np.isfinite(feat.get("snr_G", np.nan)):
                     valid_fields.append({"well": well, "fov": fov, **feat})
-                    if preview_b64 is None:
-                        nuc = segment(data[0], params)
+                    if preview_b64 is None and nuc is not None:
                         preview_b64 = render_sbs_preview(
                             data, nuc, title=f"{name} — {well}_{fov} ({int(nuc.max()):,} nuclei)"
                         )
@@ -179,40 +191,40 @@ def _run_sbs_job(job_id: str, payload: dict) -> None:
             if not valid_fields:
                 raise RuntimeError(f"No field in {name} segmented >=100 nuclei.")
 
-            snr = {b: float(np.median([d[f"snr_{b}"] for d in valid_fields])) for b in BASES}
-            noise = {b: float(np.median([d[f"noise_{b}"] for d in valid_fields])) for b in BASES}
-            sat = {b: float(max(d[f"sat_{b}"] for d in valid_fields)) for b in BASES}
-            unmixed = unmixed_metrics([d.get("bright_spots") for d in valid_fields], noise)
-            tips = advise_sbs(snr, sat, unmixed)
-            is_sat = any(v > SBS_SAT_LIMIT for v in sat.values())
-            n_nuc_med = int(round(float(np.median([d["n_nuclei"] for d in valid_fields]))))
+            ev = evaluate_sbs_objective(valid_fields)
+            summary = ev["summary"]
+            unmixed = ev.get("unmixed") or {}
+            n_nuc_med = int(round(float(summary["nuclei_per_field"])))
 
             results.append(
                 {
                     "name": name,
                     "path": str(acq),
+                    "verdict": ev["verdict"],
+                    "feasible": ev["feasible"],
+                    "failures": ev["failures"],
+                    "warnings": ev["warnings"],
                     "fields": len(valid_fields),
                     "nuclei_med": n_nuc_med,
-                    "min_eff_snr": unmixed.get("min_eff_snr"),
-                    "harm_eff_snr": unmixed.get("harm_eff_snr"),
-                    "eff_snr": {b: unmixed.get(f"eff_snr_{b}") for b in BASES},
-                    "raw_snr": snr,
-                    "sat": sat,
-                    "saturated": is_sat,
-                    "bottleneck": unmixed.get("bottleneck"),
-                    "cond_W": unmixed.get("cond_W"),
+                    "focus": summary.get("focus"),
+                    "min_eff_snr": summary.get("min_eff_snr"),
+                    "harm_eff_snr": summary.get("harm_eff_snr"),
+                    "eff_snr": {b: summary.get(f"eff_snr_{b}") for b in BASES},
+                    "raw_snr": {b: summary.get(f"snr_{b}") for b in BASES},
+                    "sat": {b: summary.get(f"sat_{b}") for b in BASES},
+                    "saturated": summary.get("saturated", False),
+                    "bottleneck": summary.get("weakest_base"),
+                    "cond_W": summary.get("cond_W"),
                     "noise_contributors": unmixed.get("noise_contributors", {}),
-                    "advice": tips,
+                    "advice": ev["advice"],
                     "preview": preview_b64,
+                    "_rank_key": sbs_rank_key(ev),
                 }
             )
 
-        results.sort(
-            key=lambda r: (
-                bool(r["saturated"]),
-                -(r["min_eff_snr"] if r["min_eff_snr"] is not None else -1.0),
-            )
-        )
+        results.sort(key=lambda r: r["_rank_key"], reverse=True)
+        for r in results:
+            r.pop("_rank_key", None)
         _update_job(
             job_id,
             status="done",

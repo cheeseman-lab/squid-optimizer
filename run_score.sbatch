@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=mdiberna_squid_optimizer
+#SBATCH --job-name=squid_optimizer
 #SBATCH --partition=20
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -9,7 +9,9 @@
 #SBATCH --output=logs/%x_%j.out
 #SBATCH --error=logs/%x_%j.out
 
-# Usage: sbatch run_score.sbatch score --acq <acquisition folder> --out out/<name> [--fields 4 ...]
-eval "$(conda shell.bash hook)" && conda activate brieflow_zion
+# Usage:
+#   CONDA_ENV=brieflow BRIEFLOW_WORKFLOW=/path/to/brieflow/workflow \
+#     sbatch run_score.sbatch report <acquisition folder> --fields 4 --out out/<name>
+eval "$(conda shell.bash hook)" && conda activate "${CONDA_ENV:-brieflow}"
 cd "$SLURM_SUBMIT_DIR"
 PYTHONPATH=src python -m squid_optimizer.cli "$@" --jobs 4

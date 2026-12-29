@@ -26,12 +26,13 @@ if not hasattr(_sw, "regionprops"):
 
 @dataclass
 class CallParams:
-    """Brieflow SBS parameters; defaults are the ones used for the Squid 4x Zion analysis."""
+    """Brieflow SBS parameters; defaults match a 4x Squid SBS acquisition."""
 
     peak_width: int = 10
     max_filter_width: int = 3
     threshold_floor: float = 50
     method: str = "percentile"
+    normalize_bases_first: bool = True
     nuclei_area_min: int = 20
     nuclei_area_max: int = 700
     position_correct: bool = False
@@ -120,7 +121,12 @@ def call(bases: pd.DataFrame, peaks: np.ndarray, params: CallParams) -> pd.DataF
     if params.position_correct:
         bases = correct_position(bases)
     try:
-        reads = call_reads(bases, peaks_data=peaks, method=params.method)
+        reads = call_reads(
+            bases,
+            peaks_data=peaks,
+            method=params.method,
+            normalize_bases_first=params.normalize_bases_first,
+        )
     except np.linalg.LinAlgError:
         # brieflow's percentile transform inverts a per-base matrix; with too few spots of one base
         # (e.g. a high fixed threshold) it is singular: treat as no calls, not a failed run.

@@ -105,11 +105,7 @@ def cmd_score(args: argparse.Namespace) -> None:
     if not fields:
         raise SystemExit(f"no complete fields found under {args.acq}")
     jobs = [(args.acq, w, f, args.crop, params) for w, f in fields]
-    if args.jobs > 1:
-        with ProcessPoolExecutor(args.jobs) as pool:
-            results = list(pool.map(run_field, jobs))
-    else:
-        results = [run_field(j) for j in jobs]
+    results = _map_jobs(run_field, jobs, args.jobs)
 
     skipped = [(r["well"], r["fov"]) for r in results if r["n_nuclei"] < args.min_nuclei]
     results = [r for r in results if r["n_nuclei"] >= args.min_nuclei]
@@ -266,11 +262,7 @@ def cmd_check(args: argparse.Namespace) -> None:
     if not fields:
         raise SystemExit(f"no complete fields found under {args.acq}")
     jobs = [(args.acq, w, f, args.crop, params, args.reads_per_nucleus) for w, f in fields]
-    if args.jobs > 1:
-        with ProcessPoolExecutor(args.jobs) as pool:
-            rows = list(pool.map(_check_field, jobs))
-    else:
-        rows = [_check_field(j) for j in jobs]
+    rows = _map_jobs(_check_field, jobs, args.jobs)
     df = pd.DataFrame(rows)
     cols = ["well", "fov", "n_nuclei", "nuclei_threshold", "otsu_unclipped", "nuclei_area_median"]
     cols += ["focus", "spots_per_nucleus", *[f"sat_{b}" for b in BASES]]
@@ -285,10 +277,14 @@ def cmd_check(args: argparse.Namespace) -> None:
 
 
 def _snr_field(job: tuple) -> dict:
+    from squid_optimizer.check import focus_metric
     from squid_optimizer.snr import channel_features
 
     acq, well, fov, crop, params = job
-    return {"well": well, "fov": fov, **channel_features(load_field(acq, well, fov, crop), params)}
+    data = load_field(acq, well, fov, crop)
+    feat = channel_features(data, params)
+    feat["focus"] = focus_metric(data[0])
+    return {"well": well, "fov": fov, **feat}
 
 
 def _map_jobs(fn, jobs: list, n_jobs: int) -> list:
@@ -303,12 +299,12 @@ def _map_jobs(fn, jobs: list, n_jobs: int) -> list:
 
 
 def cmd_optimize(args: argparse.Namespace) -> None:
-    """Rank one or more SBS acquisitions of one cycle by post-unmixing effective SNR."""
+    """Rank one or more SBS acquisitions of one cycle using the locked `sbs_v1` objective."""
     from squid_optimizer.call import CallParams
-    from squid_optimizer.snr import SAT_LIMIT, advise, unmixed_metrics
+    from squid_optimizer.objective import evaluate_sbs_objective, sbs_rank_key
 
     params = CallParams(nuclei_area_min=args.nuclei_area[0], nuclei_area_max=args.nuclei_area[1])
-    rows, tips, details = [], {}, {}
+    rows, tips, details, rank_keys = [], {}, {}, {}
     for acq in args.acq:
         fields = pick_fields(list_fields(acq, args.wells), args.fields)
         if not fields:
@@ -319,49 +315,55 @@ def cmd_optimize(args: argparse.Namespace) -> None:
         if not valid_fields:
             raise SystemExit(f"no field under {acq} had enough nuclei")
 
-        per_field = pd.DataFrame(
-            [{k: v for k, v in d.items() if k != "bright_spots"} for d in valid_fields]
-        )
-        snr = {b: float(per_field[f"snr_{b}"].median()) for b in BASES}
-        noise = {b: float(per_field[f"noise_{b}"].median()) for b in BASES}
-        sat = {b: float(per_field[f"sat_{b}"].max()) for b in BASES}
-        unmixed = unmixed_metrics([d.get("bright_spots") for d in valid_fields], noise)
+        ev = evaluate_sbs_objective(field_dicts)
+        summary = ev["summary"]
+        unmixed = ev.get("unmixed") or {}
         name = Path(acq).name if Path(acq).name != "0" else Path(acq).parent.name
         rows.append(
             {
                 "acquisition": name,
+                "verdict": ev["verdict"],
                 "fields": len(valid_fields),
-                "min_eff_snr": unmixed.get("min_eff_snr", np.nan),
-                **{f"eff_{b}": unmixed.get(f"eff_snr_{b}", np.nan) for b in BASES},
-                "bottleneck": unmixed.get("bottleneck", "?"),
-                "cond_W": unmixed.get("cond_W", np.nan),
-                **{f"snr_{b}": snr[b] for b in BASES},
-                "saturated": any(v > SAT_LIMIT for v in sat.values()),
+                "min_eff_snr": summary.get("min_eff_snr", np.nan),
+                "harm_eff_snr": summary.get("harm_eff_snr", np.nan),
+                **{f"eff_{b}": summary.get(f"eff_snr_{b}", np.nan) for b in BASES},
+                "bottleneck": summary.get("weakest_base", "?"),
+                "cond_W": summary.get("cond_W", np.nan),
+                **{f"snr_{b}": summary.get(f"snr_{b}", np.nan) for b in BASES},
+                "saturated": summary.get("saturated", False),
             }
         )
-        tips[name] = advise(snr, sat, unmixed)
+        tips[name] = ev["advice"]
+        rank_keys[name] = sbs_rank_key(ev)
         details[name] = {
-            "snr": snr,
-            "noise": noise,
-            "sat": sat,
-            "unmixed": unmixed,
+            "verdict": ev["verdict"],
+            "feasible": ev["feasible"],
+            "failures": ev["failures"],
+            "warnings": ev["warnings"],
+            "summary": summary,
+            "unmixed": {k: v for k, v in unmixed.items() if k != "W_alpha"},
         }
-    table = pd.DataFrame(rows).sort_values(["saturated", "min_eff_snr"], ascending=[True, False])
+    rows.sort(key=lambda r: rank_keys[r["acquisition"]], reverse=True)
+    table = pd.DataFrame(rows)
     print(table.round(3).to_string(index=False))
     for name in table["acquisition"]:
-        print(f"\n{name}:")
+        print(f"\n{name} [{details[name]['verdict']}]:")
+        for fmsg in details[name]["failures"]:
+            print(f"  FAIL: {fmsg}")
         for tip in tips[name]:
             print(f"  - {tip}")
     best = table.iloc[0]
     print(f"\nBest: {best['acquisition']}" + (" (but saturated)" if best["saturated"] else ""))
     print(
-        "Ranked by zero-parameter post-unmixing min_eff_snr (brieflow W = inv(M) noise propagation)."
+        "Ranked by locked sbs_v1 objective (feasible -> min_eff_snr -> harm_eff_snr - 0.15*cond_W)."
     )
     if args.out:
         Path(args.out).mkdir(parents=True, exist_ok=True)
         (Path(args.out) / "optimize.json").write_text(
             json.dumps(
-                {"table": table.to_dict("records"), "advice": tips, "details": details}, indent=2
+                {"table": table.to_dict("records"), "advice": tips, "details": details},
+                indent=2,
+                default=float,
             )
         )
 
@@ -467,12 +469,10 @@ def cmd_pair(args: argparse.Namespace) -> None:
         set(list_fields(args.before, args.wells)) & set(list_fields(args.after, args.wells))
     )
     fields = pick_fields(both, args.fields)
-    jobs = [(args.before, args.after, w, f, args.threshold_peaks, params) for w, f in fields]
-    if args.jobs > 1:
-        with ProcessPoolExecutor(args.jobs) as pool:
-            reads = list(pool.map(_pair_field, jobs))
-    else:
-        reads = [_pair_field(j) for j in jobs]
+    jobs = [
+        (args.before, args.after, w, f, args.threshold_peaks, params, args.crop) for w, f in fields
+    ]
+    reads = _map_jobs(_pair_field, jobs, args.jobs)
     reads = pd.concat(reads, ignore_index=True)
     result = summarize_pair(reads, args.library_same)
     result.update(
@@ -489,8 +489,12 @@ def cmd_pair(args: argparse.Namespace) -> None:
 def _report_sbs_field(job: tuple) -> dict:
     from squid_optimizer.report import sbs_field
 
-    acq, well, fov, crop, params = job
-    return {"well": well, "fov": fov, **sbs_field(load_field(acq, well, fov, crop), params)}
+    acq, well, fov, crop, params, threshold_peaks = job
+    return {
+        "well": well,
+        "fov": fov,
+        **sbs_field(load_field(acq, well, fov, crop), params, threshold_peaks=threshold_peaks),
+    }
 
 
 def cmd_report(args: argparse.Namespace) -> None:
@@ -501,17 +505,26 @@ def cmd_report(args: argparse.Namespace) -> None:
 
     info = rp.acquisition_info(args.acq)
     area = args.nuclei_area or rp.nuclei_area_limits(info["magnification"])
-    params = CallParams(nuclei_area_min=area[0], nuclei_area_max=area[1])
+    params = CallParams(
+        method=args.method,
+        nuclei_area_min=area[0],
+        nuclei_area_max=area[1],
+    )
     kind = args.kind if args.kind != "auto" else rp.detect_kind(args.acq)
     if kind == "sbs":
         fields = pick_central_fields(list_fields(args.acq, args.wells), args.fields)
         if not fields:
             raise SystemExit(f"no complete SBS fields found under {args.acq}")
-        jobs = [(args.acq, w, f, args.crop, params) for w, f in fields]
+        jobs = [(args.acq, w, f, args.crop, params, args.threshold_peaks) for w, f in fields]
         rows = _map_jobs(_report_sbs_field, jobs, args.jobs)
-        summary, warn = rp.summarize_sbs(rows)
+        mix = dict(zip(BASES, args.expected_mix)) if args.expected_mix else None
+        summary, warn = rp.summarize_sbs(
+            rows, expected_mix=mix, threshold_peaks=args.threshold_peaks
+        )
         cols = ["well", "fov", "n_nuclei", "frac_nuclei_with_read", "reads_per_nucleus"]
-        cols += ["candidate_spots_per_nucleus", "focus"] + [f"snr_{b}" for b in BASES]
+        cols += ["candidate_spots_per_nucleus", "nucleus_kappa", "focus"] + [
+            f"snr_{b}" for b in BASES
+        ]
     else:
         all_fields, channels = list_phenotype_fields(args.acq, args.channels, args.wells)
         fields = pick_central_fields(all_fields, args.fields)
@@ -546,6 +559,99 @@ def cmd_report(args: argparse.Namespace) -> None:
                 default=float,
             )
         )
+
+
+def _load_specs_arg(specs_path: str | None) -> list[dict]:
+    from squid_optimizer.web.live_squid import DEFAULT_4X_SBS_SPECS
+
+    if not specs_path:
+        return [dict(s) for s in DEFAULT_4X_SBS_SPECS]
+    return json.loads(Path(specs_path).read_text())
+
+
+def _load_positions_arg(pos_path: str | None) -> list[tuple[float, float]] | None:
+    if not pos_path:
+        return None
+    raw = json.loads(Path(pos_path).read_text())
+    return [
+        (float(p["x"]), float(p["y"])) if isinstance(p, dict) else (float(p[0]), float(p[1]))
+        for p in raw
+    ]
+
+
+def cmd_live(args: argparse.Namespace) -> None:
+    """Run headless live Squid auto-optimization over TCP (never modifies saved profiles)."""
+    from squid_optimizer.web.live_squid import (
+        SquidClient,
+        format_recommended_settings,
+        run_live_optimization,
+    )
+
+    specs = _load_specs_arg(args.specs)
+    positions = _load_positions_arg(args.positions)
+    client = SquidClient(host=args.host, port=args.port)
+    res = run_live_optimization(
+        mode=args.mode,
+        out_root=Path(args.out),
+        channel_specs=specs,
+        n_fovs=args.fields,
+        step_mm=args.step_mm,
+        positions=positions,
+        max_iters=args.max_iters,
+        target_snr=args.target_snr,
+        max_exposure_ms=args.max_exposure_ms,
+        nuclei_area=tuple(args.nuclei_area),
+        dapi_channel=args.dapi_channel,
+        cyto_channel=args.cyto_channel,
+        run_preflight=not args.no_preflight,
+        on_update=lambda u: print(u["logs"][-1], flush=True) if u.get("logs") else None,
+        client=client,
+    )
+    print("\n" + format_recommended_settings(res.get("best")))
+
+
+def cmd_hillclimb(args: argparse.Namespace) -> None:
+    """Run (or resume) a zero-dependency hillclimb on Squid settings."""
+    from squid_optimizer.hillclimb import HillclimbConfig, SquidLiveEvaluator, run_hillclimb
+    from squid_optimizer.web.live_squid import SquidClient, format_recommended_settings
+
+    specs = _load_specs_arg(args.specs)
+    positions = _load_positions_arg(args.positions)
+    cfg = HillclimbConfig(
+        mode=args.mode,
+        max_trials=args.max_trials,
+        ref_interval=args.ref_interval,
+        target_snr=args.target_snr,
+        min_exposure_ms=args.min_exposure_ms,
+        max_exposure_ms=args.max_exposure_ms,
+    )
+    ev = SquidLiveEvaluator(
+        out_dir=Path(args.out),
+        mode=args.mode,
+        n_fovs=args.fields,
+        step_mm=args.step_mm,
+        positions=positions,
+        nuclei_area=tuple(args.nuclei_area),
+        dapi_channel=args.dapi_channel,
+        cyto_channel=args.cyto_channel,
+        client=SquidClient(host=args.host, port=args.port),
+    )
+    ev.prepare(specs)
+    try:
+        res = run_hillclimb(
+            out_dir=Path(args.out),
+            initial_specs=specs,
+            evaluator=ev,
+            config=cfg,
+            on_trial=lambda t: print(
+                f"Trial {t['trial']:02d} [{t['kind']} | {t['verdict']}]: "
+                f"score={t['score']:.2f} ({t['reason']})",
+                flush=True,
+            ),
+        )
+    finally:
+        ev.cleanup()
+    print("\n" + format_recommended_settings(res.get("best")))
 
 
 def cmd_ui(args: argparse.Namespace) -> None:
@@ -670,6 +776,15 @@ def main() -> None:
     r.add_argument("--channels", nargs="+", help="phenotype channels (default: all found)")
     r.add_argument("--dapi-channel", default="DAPI")
     r.add_argument("--cyto-channel", help="phenotype cell stain; adds cell segmentation")
+    r.add_argument("--threshold-peaks", type=float, default=200.0)
+    r.add_argument("--method", default="percentile", choices=["percentile", "median"])
+    r.add_argument(
+        "--expected-mix",
+        type=float,
+        nargs=4,
+        metavar=("G", "T", "A", "C"),
+        help="expected base fractions at this cycle (default: uniform)",
+    )
     r.add_argument("--jobs", type=int, default=1)
     r.set_defaults(func=cmd_report)
     c = sub.add_parser("compare", help="tabulate several scored acquisitions")
@@ -687,6 +802,7 @@ def main() -> None:
     p.add_argument("--out", required=True)
     p.add_argument("--wells", nargs="+")
     p.add_argument("--fields", type=int)
+    p.add_argument("--crop", type=int, help="centre crop in px for fast cycle checks")
     p.add_argument("--threshold-peaks", type=float, default=200)
     p.add_argument("--peak-width", type=int, default=10)
     p.add_argument("--method", default="percentile", choices=["percentile", "median"])
@@ -703,6 +819,43 @@ def main() -> None:
     u.add_argument("--port", type=int, default=8765, help="port to serve on")
     u.add_argument("--no-browser", action="store_true", help="do not auto-open browser tab")
     u.set_defaults(func=cmd_ui)
+
+    lv = sub.add_parser("live", help="headless live Squid auto-optimization over TCP")
+    lv.add_argument("--out", required=True, help="output folder for iterations and summary")
+    lv.add_argument("--mode", choices=["sbs", "phenotype"], default="sbs")
+    lv.add_argument("--specs", help="JSON file of starting channel specs (default: 4x SBS)")
+    lv.add_argument("--positions", help="JSON file of fixed (x, y) mm stage positions")
+    lv.add_argument("--fields", type=int, default=4)
+    lv.add_argument("--step-mm", type=float, default=2.0)
+    lv.add_argument("--max-iters", type=int, default=4)
+    lv.add_argument("--target-snr", type=float, default=12.0)
+    lv.add_argument("--max-exposure-ms", type=float, default=1000.0)
+    lv.add_argument("--nuclei-area", type=int, nargs=2, default=[20, 700], metavar=("MIN", "MAX"))
+    lv.add_argument("--dapi-channel", default="DAPI")
+    lv.add_argument("--cyto-channel")
+    lv.add_argument("--no-preflight", action="store_true")
+    lv.add_argument("--host", default="127.0.0.1")
+    lv.add_argument("--port", type=int, default=5050)
+    lv.set_defaults(func=cmd_live)
+
+    hc = sub.add_parser("hillclimb", help="resumable zero-dependency hillclimb on Squid settings")
+    hc.add_argument("--out", required=True, help="run directory (stores append-only trials.jsonl)")
+    hc.add_argument("--mode", choices=["sbs", "phenotype"], default="sbs")
+    hc.add_argument("--specs", help="JSON file of starting channel specs (default: 4x SBS)")
+    hc.add_argument("--positions", help="JSON file of fixed (x, y) mm stage positions")
+    hc.add_argument("--fields", type=int, default=4)
+    hc.add_argument("--step-mm", type=float, default=2.0)
+    hc.add_argument("--max-trials", type=int, default=12)
+    hc.add_argument("--ref-interval", type=int, default=4)
+    hc.add_argument("--target-snr", type=float, default=15.0)
+    hc.add_argument("--min-exposure-ms", type=float, default=150.0)
+    hc.add_argument("--max-exposure-ms", type=float, default=1000.0)
+    hc.add_argument("--nuclei-area", type=int, nargs=2, default=[20, 700], metavar=("MIN", "MAX"))
+    hc.add_argument("--dapi-channel", default="DAPI")
+    hc.add_argument("--cyto-channel")
+    hc.add_argument("--host", default="127.0.0.1")
+    hc.add_argument("--port", type=int, default=5050)
+    hc.set_defaults(func=cmd_hillclimb)
     args = parser.parse_args()
     args.func(args)
 

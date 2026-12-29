@@ -7,6 +7,7 @@ compares the resulting exact 12-mer mapping rate against zero-parameter 1-cycle 
 """
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -90,7 +91,8 @@ def single_cycle_metrics(df: pd.DataFrame, ft: pd.DataFrame, model: dict, grp: s
 def main():
     df = pd.read_parquet(BASE_DIR / "out" / "truth_all.parquet")
     ft = pd.read_parquet(BASE_DIR / "out" / "features_vs_truth.parquet")
-    lib = pd.read_csv(BASE_DIR / "truth" / "zion_lib.tsv", sep="\t")["prefix_map"].dropna().unique()
+    lib_path = Path(os.environ.get("BARCODE_LIBRARY", BASE_DIR / "truth" / "barcode_library.tsv"))
+    lib = pd.read_csv(lib_path, sep="\t")["prefix_map"].dropna().unique()
     model = json.loads(
         (BASE_DIR / "squid-optimizer" / "src" / "squid_optimizer" / "snr_model.json").read_text()
     )

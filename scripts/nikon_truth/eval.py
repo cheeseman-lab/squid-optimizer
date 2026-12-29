@@ -5,7 +5,7 @@ from multiprocessing import Pool
 from pathlib import Path
 import numpy as np, pandas as pd, tifffile
 
-M = "/home/cephla/Documents/matteo_opt"
+M = os.environ.get("SQUID_DATA_DIR", "data")
 STD = {"G": "MiSeq_G", "T": "MiSeq_T", "A": "MiSeq_A", "C": "MiSeq_C"}
 OUT = Path("out/truth")
 OUT.mkdir(parents=True, exist_ok=True)

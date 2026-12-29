@@ -3,7 +3,7 @@ const state = {
   sbsAcqs: [],
   phenoAcqs: [],
   browserTarget: "sbs",
-  browserCurrentPath: "/home/cephla/Documents/matteo_opt",
+  browserCurrentPath: "",
   browserEntries: [],
   sbsLastResult: null,
   sbsSelectedIdx: 0,
@@ -13,7 +13,7 @@ const state = {
   liveJobId: null,
 };
 
-const KC_4X_SBS_DEFAULTS = [
+const DEFAULT_4X_SBS_CHANNELS = [
   { enabled: true, name: "DAPI", file_tag: "DAPI", exposure_ms: 50, power_pct: 10, gain: 10 },
   { enabled: true, name: "MiSeq G", file_tag: "MiSeq_G", exposure_ms: 300, power_pct: 100, gain: 10 },
   { enabled: true, name: "MiSeq T", file_tag: "MiSeq_T", exposure_ms: 600, power_pct: 100, gain: 10 },
@@ -119,8 +119,7 @@ async function openBrowser(target) {
   state.browserTarget = target;
   $("browser-modal").classList.remove("hidden");
   updateBrowserCount();
-  const startPath = target === "sbs" ? "/home/cephla/Documents/matteo_opt" : "/home/cephla/Documents";
-  await loadBrowserPath(startPath);
+  await loadBrowserPath(state.browserCurrentPath || "");
 }
 
 async function loadBrowserPath(path) {
@@ -522,7 +521,7 @@ function readLiveChannelTable() {
   return rows;
 }
 
-$("btn-load-kc-defaults").addEventListener("click", () => renderLiveChannelTable(KC_4X_SBS_DEFAULTS));
+$("btn-load-sbs-defaults").addEventListener("click", () => renderLiveChannelTable(DEFAULT_4X_SBS_CHANNELS));
 $("btn-load-squid-ch").addEventListener("click", async () => {
   await refreshSquidStatus();
   const chs = state.squidStatus?.channels || [];
@@ -649,5 +648,5 @@ function renderLiveIterations(iters, best) {
 /* ==================== INIT ==================== */
 renderSelected("sbs");
 renderSelected("phenotype");
-renderLiveChannelTable(KC_4X_SBS_DEFAULTS);
+renderLiveChannelTable(DEFAULT_4X_SBS_CHANNELS);
 refreshSquidStatus();

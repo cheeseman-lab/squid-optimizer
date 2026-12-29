@@ -1,6 +1,10 @@
 import pandas as pd, numpy as np, glob
 
-lib = pd.read_csv("truth/zion_lib.tsv", sep="\t").prefix_map.unique()
+import os
+
+lib = pd.read_csv(
+    os.environ.get("BARCODE_LIBRARY", "truth/barcode_library.tsv"), sep="\t"
+).prefix_map.unique()
 S = set(lib)
 L = np.array([list(b) for b in lib])
 seg = {

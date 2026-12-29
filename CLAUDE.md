@@ -9,26 +9,28 @@ settings. Read `HANDOFF.md` before changing settings on the scope or interpretin
 `README.md` for usage.
 
 - `src/squid_optimizer/call.py`: single-cycle brieflow chain for one field
-- `src/squid_optimizer/score.py`: separation, Q, read rate, base mix
-- `src/squid_optimizer/pair.py`: before/after same-base test across one chemistry cycle
+- `src/squid_optimizer/score.py`: separation, Q, read rate, base mix, nucleus concordance
+- `src/squid_optimizer/pair.py`: before/after DAPI alignment + same-base/carryover test across one cycle
 - `src/squid_optimizer/api.py`: `score_images` for arrays in memory
-- `src/squid_optimizer/report.py`: `report`, one-round summary of an existing SBS or phenotype run
-- `src/squid_optimizer/snr.py`: per-base signal-to-noise after unmixing, behind `optimize`
+- `src/squid_optimizer/objective.py`: locked `sbs_v1` / `phenotype_v1` objective & PASS/WARN/FAIL gates
+- `src/squid_optimizer/report.py`: `report`, calibrated one-round summary of an SBS or phenotype run
+- `src/squid_optimizer/snr.py`: float64 post-unmixing effective SNR (`min_eff_snr`), behind `optimize`
 - `src/squid_optimizer/phenotype.py`: phenotype segmentation and channel checks
-- `src/squid_optimizer/web/`: local web UI (`ui`), including the live-scope panel
+- `src/squid_optimizer/hillclimb.py`: resumable zero-dependency hillclimbing loop + `SquidLiveEvaluator`
+- `src/squid_optimizer/web/`: local web UI (`ui`) and TCP live-scope controller (`live_squid.py`)
 - `src/squid_optimizer/cli.py`: `report`, `check`, `score`, `optimize`, `optimize-phenotype`,
-  `compare`, `pair`, `ui`
+  `compare`, `pair`, `live`, `hillclimb`, `ui`
 
 ## Development Setup
 
-No dedicated env. On the cluster use the brieflow env; the package is run from source.
+Use any Python 3.10+ environment with brieflow's dependencies installed:
 
 ```bash
-eval "$(conda shell.bash hook)" && conda activate brieflow_zion
+export BRIEFLOW_WORKFLOW=/path/to/brieflow/workflow
 export PYTHONPATH=src
 ```
 
-Elsewhere set `BRIEFLOW_WORKFLOW` to a brieflow v1.5.1 checkout's `workflow/` folder.
+`brieflow >= v1.5.3` is recommended (includes float unmixing in `call_reads.py`); `v1.5.1+` works.
 
 ## Rules
 
@@ -37,11 +39,12 @@ Elsewhere set `BRIEFLOW_WORKFLOW` to a brieflow v1.5.1 checkout's `workflow/` fo
   `sbatch run_score.sbatch ...`, not on the head node.
 - Never use `/tmp`; write under `out/`.
 
-## Code Style
+## Code Style & Tests
 
 ```bash
-ruff format src/
-ruff check src/
+ruff format src/ tests/
+ruff check src/ tests/
+BRIEFLOW_WORKFLOW=/path/to/brieflow/workflow PYTHONPATH=src python -m unittest discover -s tests -v
 ```
 
 ## Optimizing SBS settings on the scope (one cycle, no ground truth)

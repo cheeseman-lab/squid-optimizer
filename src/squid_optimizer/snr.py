@@ -34,6 +34,7 @@ def channel_features(data: np.ndarray, params, nuclei: np.ndarray | None = None)
     from lib.sbs.find_peaks import find_peaks
     from lib.sbs.max_filter import max_filter
     from lib.shared.log_filter import log_filter
+    from scipy import ndimage as ndi
 
     from squid_optimizer.call import segment
 
@@ -54,13 +55,20 @@ def channel_features(data: np.ndarray, params, nuclei: np.ndarray | None = None)
     top = order[: int(SPOT_DENSITY * n)]
     bright = order[: max(int(BRIGHT_DENSITY * n), min(len(order), 200))]
     out["spots_ge200_per_nucleus"] = float((pk >= 200).sum() / n)
+    dtype_max = np.iinfo(data.dtype).max
     for k, b in enumerate(BASES):
         bg = maxed[k][inside][::7].astype(np.float32)
         noise = float(1.4826 * np.median(np.abs(bg - np.median(bg))))
         signal = float(np.percentile(maxed[k, ii[top], jj[top]], 90)) if len(top) else np.nan
         out[f"signal_{b}"], out[f"noise_{b}"] = signal, noise
         out[f"snr_{b}"] = signal / max(noise, 1e-9)
-        out[f"sat_{b}"] = float((data[k + 1] >= np.iinfo(data.dtype).max).mean())
+        sat_mask = data[k + 1] >= dtype_max
+        out[f"sat_{b}"] = float(sat_mask.mean())
+        if len(bright):
+            sat_near = ndi.maximum_filter(sat_mask, size=3)
+            out[f"spot_sat_{b}"] = float(sat_near[ii[bright], jj[bright]].mean())
+        else:
+            out[f"spot_sat_{b}"] = 0.0
     if len(bright):
         # Store bright spot vectors in brieflow alphabetical channel order (A, C, G, T)
         spots_gtac = maxed[:, ii[bright], jj[bright]].T.astype(np.float32)
@@ -89,9 +97,16 @@ def unmixed_metrics(bright_spots_list: list[np.ndarray], noises_gtac: dict[str, 
 
     noises_alpha = np.array([noises_gtac[b] for b in BASES_ALPHA], dtype=np.float64)
     try:
-        Y, W = transform_percentiles(X)
+        _, W = transform_percentiles(X)
     except np.linalg.LinAlgError:
         return {"min_eff_snr": np.nan, "harm_eff_snr": np.nan, "cond_W": np.nan}
+    W = np.asarray(W, dtype=np.float64)
+    if not np.all(np.isfinite(W)):
+        return {"min_eff_snr": np.nan, "harm_eff_snr": np.nan, "cond_W": np.nan}
+
+    # Compute unmixed spot intensities in float64 so brieflow v1.5.1 (.astype(int)) and
+    # brieflow >= v1.5.3 (float) produce identical effective SNR numbers.
+    Y = (W @ X.T).T
 
     # Noise variance propagated through W: Var((W @ eps)_i) = sum_k W[i, k]^2 * sigma_k^2
     var_terms = (W**2) * (noises_alpha[None, :] ** 2)  # (4, 4) in (A, C, G, T)
@@ -105,6 +120,13 @@ def unmixed_metrics(bright_spots_list: list[np.ndarray], noises_gtac: dict[str, 
         tot = max(float(var_terms[i].sum()), 1e-18)
         contributors[b] = {k: float(var_terms[i, j] / tot) for j, k in enumerate(BASES_ALPHA)}
 
+    try:
+        M = np.linalg.inv(W)
+        M_norm = M / np.maximum(M.max(axis=0, keepdims=True), 1e-9)
+        m_list = np.round(M_norm, 4).tolist()
+    except np.linalg.LinAlgError:
+        m_list = None
+
     bottleneck = min(BASES, key=lambda b: eff_by_base[b])
     vals = [eff_by_base[b] for b in BASES]
     harm = float(4.0 / sum(1.0 / max(v, 0.1) for v in vals)) if all(v > 0 for v in vals) else 0.0
@@ -116,6 +138,8 @@ def unmixed_metrics(bright_spots_list: list[np.ndarray], noises_gtac: dict[str, 
         "bottleneck": bottleneck,
         "noise_contributors": contributors,
         "n_bright_spots": int(len(X)),
+        "W_alpha": np.round(W, 6).tolist(),
+        "M_alpha": m_list,
     }
 
 

@@ -4,8 +4,10 @@ import glob, itertools, sys
 import numpy as np, pandas as pd
 from scipy.spatial import cKDTree
 
-N = "nikon_p4"
-lib = pd.read_csv("truth/zion_lib.tsv", sep="\t")
+import os
+
+N = os.environ.get("NIKON_TRUTH_DIR", "nikon_p4")
+lib = pd.read_csv(os.environ.get("BARCODE_LIBRARY", "truth/barcode_library.tsv"), sep="\t")
 lib_recomb = dict(zip(lib.prefix_map, lib.prefix_recomb))
 rows = []
 for well in ["A1", "A2", "A3", "B1", "B2", "B3"]:

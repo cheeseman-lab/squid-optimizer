@@ -7,7 +7,7 @@
   "log snr_T/snr_G",
   "log snr_C/snr_A"
  ],
- "fitted_on": "Zion plate 4, cycle 15, 4x, 133 field-settings, Nikon truth, threshold_peaks 200",
+ "fitted_on": "reference plate 4, cycle 15, 4x, 133 field-settings, Nikon truth, threshold_peaks 200",
  "targets": {
   "correct": {
    "coef": [

@@ -1,11 +1,15 @@
 # squid-optimizer
 
-Checks one round of Squid imaging with brieflow's own functions and no ground truth. Two uses:
+Checks one round of Squid imaging with brieflow's own functions and no ground truth. Three uses:
 
-- `report`: on an acquisition that already exists, say whether there are enough spots and reads per
-  nucleus (SBS) or whether it segments (phenotype).
+- `report` / `pair`: on existing acquisitions, give a calibrated **PASS / WARN / FAIL** verdict on
+  single-round spot density, post-unmixing SNR (`min_eff_snr`), focus, saturation, and cycle-to-cycle
+  chemistry cycling (`pair`).
 - `optimize`, `optimize-phenotype`, `ui`: compare imaging settings, on saved folders or live on the
-  scope, so a settings loop has a number to optimize.
+  scope, under the locked `sbs_v1` / `phenotype_v1` objective contract.
+- `live`, `hillclimb`: headless live auto-optimization and resumable zero-dependency hillclimbing
+  over Squid's TCP server (respecting the ~150 ms software-trigger floor and never modifying saved
+  channel profiles).
 
 For SBS it runs the brieflow functions (`log_filter`, `compute_standard_deviation`, `find_peaks`,
 `max_filter`, `extract_bases`, `call_reads`) on DAPI + G/T/A/C images. The repo was called
@@ -16,26 +20,18 @@ answers to the questions the scope session asked.
 
 ## Setup
 
-Needs the brieflow source (v1.5.1) and its Python dependencies (numpy, pandas, scipy,
-scikit-image, scikit-learn, tifffile, matplotlib, pyarrow).
-
-On the cluster:
-
-```bash
-eval "$(conda shell.bash hook)" && conda activate brieflow_zion
-cd /lab/ops_analysis_ssd/test_matteo/squid_otto3/squid-optimizer
-export PYTHONPATH=src
-```
-
-On another machine (for example the scope computer):
+Needs a `brieflow` checkout (`v1.5.3` recommended, which includes the float unmixing fix in
+`call_reads.py`; `v1.5.1+` is also supported) and its Python dependencies (`numpy`, `pandas`,
+`scipy`, `scikit-image`, `scikit-learn`, `tifffile`, `matplotlib`, `pyarrow`).
 
 ```bash
-git clone --branch v1.5.1 https://github.com/cheeseman-lab/brieflow
+git clone https://github.com/cheeseman-lab/brieflow
 export BRIEFLOW_WORKFLOW=$PWD/brieflow/workflow
 pip install -e /path/to/squid-optimizer
 ```
 
-`BRIEFLOW_WORKFLOW` defaults to the cluster path, so it must be set anywhere else.
+If `BRIEFLOW_WORKFLOW` is unset, `squid-optimizer` also checks `./brieflow/workflow` and
+`../brieflow/workflow`.
 
 ## Use
 
@@ -48,13 +44,27 @@ and prints a summary with WARN lines:
 python -m squid_optimizer.cli report <acquisition folder> --fields 4 --jobs 4 --out out/<name>
 ```
 
-For an SBS round: nuclei per field, fraction of nuclei with a read and reads per nucleus at
-`threshold_peaks` 200, candidate spots per nucleus, called base mix, and per-base signal-to-noise
-before and after brieflow's unmixing. For a phenotype round (z-stacks are max-projected): nuclei per
-field, nucleus area, focus, saturation and the share of the camera range each channel uses;
-`--cyto-channel <name>` adds brieflow's watershed cell segmentation on that stain. The per-channel
-"contrast" of a phenotype stain is cells against the gaps between them, so it means little on a
-confluent field. The warning levels are loose and are not yet calibrated against mapping rates.
+For an SBS round: PASS/WARN/FAIL verdict under the locked `sbs_v1` gates (`min_eff_snr`, `cond_W`,
+focus, saturation, base-mix starvation, and read yield), plus nuclei per field, fraction of nuclei
+with a read and reads per nucleus at `threshold_peaks` 200 (configurable via `--threshold-peaks`
+and `--expected-mix`), candidate spots per nucleus, within-nucleus concordance (`nucleus_kappa`),
+called base mix, and per-base signal-to-noise before and after brieflow's unmixing. For a phenotype
+round (z-stacks are max-projected): PASS/WARN/FAIL verdict, nuclei per field, nucleus area, focus,
+saturation and the share of the camera range each channel uses; `--cyto-channel <name>` adds
+brieflow's watershed cell segmentation on that stain.
+
+Headless live optimization or resumable zero-dependency hillclimbing on the scope computer (with
+Squid GUI TCP server on `127.0.0.1:5050` and `Enable MCP Python Exec` enabled):
+
+```bash
+python -m squid_optimizer.cli live --mode sbs --out out/live_sbs --fields 4 --max-iters 4
+python -m squid_optimizer.cli hillclimb --mode sbs --out out/hc_sbs --fields 4 --max-trials 12 --ref-interval 4
+```
+
+`hillclimb` writes an append-only `trials.jsonl`, `best.json`, `summary.md`, and
+`recommended_settings.txt`, re-images the baseline every `--ref-interval` trials to track focus
+drift and repeat noise, and resumes cleanly if restarted. Neither `live` nor `hillclimb` modifies
+saved Squid channel profiles.
 
 
 Check a few fields before committing to a run (nuclei, segmentation threshold, focus, saturation,

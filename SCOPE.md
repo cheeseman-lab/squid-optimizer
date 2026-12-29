@@ -1,7 +1,8 @@
 # Notes from the scope session (2026-12-03)
 
-Found by driving the Squid over the MCP server, with python_exec enabled from the GUI. Zion plate,
-4x, profile AnnapuraR1. Images are under `/home/cephla/Documents/matteo_opt/` on the scope computer.
+Found by driving the Squid over the MCP server, with python_exec enabled from the GUI. 6-well
+reference plate, 4x SBS profile. Images are stored under a local `squid_opt/` run folder on the
+scope computer.
 
 ## Driving the Squid from python_exec
 
@@ -35,11 +36,11 @@ Same field, DAPI, centre median above the dark level, two frames at each setting
 |---|---|---|---|---|---|
 | signal above dark | ~1,480 | ~1,470 | ~1,470 | ~1,960 | ~2,930 |
 
-The two frames agree at every setting, so it is not a lag of one frame, and there is no row gradient,
+the two frames agree at every setting, so it is not a lag of one frame, and there is no row gradient,
 so it is not a rolling-shutter effect. Up to ~150 ms the effective exposure is about 150 ms; above
-that it is linear at about 10 counts/ms. This explains KC's "200 ms gave 1.35x of 20 ms". Below
-~150 ms, only laser power changes the signal. The cause (Toupcam trigger mode, or the light-on
-window) is not known yet.
+that it is linear at about 10 counts/ms. This explains the earlier gain-test observation that
+200 ms gave ~1.35x of 20 ms. Below ~150 ms, only laser power changes the signal. The cause
+(Toupcam trigger mode, or the light-on window) is not known yet.
 
 ## Emission slot scan (one field, B1)
 
@@ -70,7 +71,7 @@ that is the noise floor of the score at this signal level.
 
 ## Exposure grid (3 fresh fields per setting, different wells, reference interleaved)
 
-561 line at 100%, 638 line at 90%. Images: `matteo_opt/20_exposure_grid/<block>`. Scores with this
+561 line at 100%, 638 line at 90%. Images: `20_exposure_grid/<block>`. Scores with this
 repo (`score`, then `compare`); `@0.1` is the density sweep at 0.1 reads per nucleus.
 
 | block | G/T ms | A/C ms | score | GT d | AC d | GT d@0.1 | AC d@0.1 | nuclei with read | mix G/T/A/C | flags |
@@ -101,7 +102,7 @@ Reading:
 
 ## Confirmation run (4 fresh fields per setting, 6 for the reference, two interleaved passes)
 
-Images: `matteo_opt/30_confirm/<setting>`. Full field, matched density 0.5 reads per nucleus:
+Images: `30_confirm/<setting>`. Full field, matched density 0.5 reads per nucleus:
 
 | setting | G/T ms, % | A/C ms, % | score | GT d | AC d | mix G/T/A/C | nuclei with read |
 |---|---|---|---|---|---|---|---|
@@ -149,7 +150,7 @@ exposure settings are at least not worse per call, possibly slightly better.
 
 ## Penta-band unmixing: no basis
 
-8 fresh fields with the 5 standard frames plus penta under each laser (`matteo_opt/40_unmix`).
+8 fresh fields with the 5 standard frames plus penta under each laser (`40_unmix`).
 Signatures fitted per fold from bright spots: the high-penta 561 population matches Cephla's T dye
 on the standard channels (G 1.00 / T 0.30 / A 0.14 / C 0.07 against 1.00 / 0.27 / 0.13 / 0.08), but
 the low-penta population is dim spots, not the G dye. In 2D (penta/G against T/G) the G and T dyes
@@ -160,7 +161,7 @@ per-channel run below.
 
 ## Per-channel exposure (3 fresh fields per setting, reference 6, interleaved)
 
-All earlier grids moved G with T and A with C. Moving one channel at a time (`matteo_opt/50_perchannel`):
+All earlier grids moved G with T and A with C. Moving one channel at a time (`50_perchannel`):
 
 | G/T/A/C ms | score | GT d | AC d | mix G/T/A/C | kappa |
 |---|---|---|---|---|---|
@@ -176,7 +177,7 @@ T at 2x G and C at 3x A each fix their pair without starving a base; beyond that
 (T 61–73%, C 51%). Kappa cannot see a systematic flip (all spots in a nucleus flip together), so
 the base mix is what rejects those.
 
-## Combined: T600 + C300 (`matteo_opt/60_combo`, fresh non-overlapping fields, interleaved)
+## Combined: T600 + C300 (`60_combo`, fresh non-overlapping fields, interleaved)
 
 | G/T/A/C ms | fields | score | GT d | AC d | mix G/T/A/C | kappa | per-field score |
 |---|---|---|---|---|---|---|---|
@@ -198,7 +199,7 @@ at this setting against the reference, then a multi-cycle run.
 
 ## Expected base mix (this plate: cycle 15)
 
-Zion is read with `barcode_type: multi` (Nikon config, `cheeseman/zion-analysis`): cycles 1–12 read
+The reference plate is read with `barcode_type: multi`: cycles 1–12 read
 the 12-nt iBAR_2 (`prefix_map`), cycles 13–15 the first 3 nt of iBAR_1 (`prefix_recomb`). Library
 base fractions per cycle (41,906 guides): cycles 4–12 and 15 are ~0.25 each; cycle 1 is
 G .21 / T .06 / A .37 / C .36; cycle 13 is G .36 / T .37 / A .06 / C .21. Pass `--expected-mix`
@@ -269,9 +270,9 @@ first 12 bases against the library's 41,906 iBAR_2 12-mers).
 | implied per-cycle accuracy (exact^(1/12)) | 0.924 | 0.768 |
 | largest single-mismatch error | C -> A, 22% | T -> G, 37% (G -> T 16%) |
 
-The Squid run predates the Whitney settings; a 12-cycle Squid run at current or recommended
-settings does not exist. Single-cycle truth accuracy today (0.83 reference, 0.875 best) would give
-roughly 0.83^12 = 11% and 0.875^12 = 20% if cycles were independent and all like cycle 15.
+The Squid run predates the current 4x reference settings; a 12-cycle Squid run at current or
+recommended settings does not exist. Single-cycle truth accuracy today (0.83 reference, 0.875 best)
+would give roughly 0.83^12 = 11% and 0.875^12 = 20% if cycles were independent and all like cycle 15.
 
 ## Do the single-cycle, no-truth metrics predict true accuracy? Mostly no
 
