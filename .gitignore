@@ -10,3 +10,4 @@ build/
 logs/
 out*/
 .DS_Store
+scope_data/
