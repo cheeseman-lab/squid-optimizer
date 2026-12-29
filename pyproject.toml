@@ -26,10 +26,11 @@ squid-sbs-score = "squid_sbs_score.cli:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
-packages = ["squid_sbs_score"]
+packages = ["squid_sbs_score", "squid_sbs_score.web"]
 
 [tool.setuptools.package-data]
 squid_sbs_score = ["*.json"]
+"squid_sbs_score.web" = ["static/*"]
 
 [tool.ruff]
 line-length = 100

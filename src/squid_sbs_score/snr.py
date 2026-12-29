@@ -1,10 +1,16 @@
-"""Truth-free, one-cycle readout of an SBS acquisition: channel signal-to-noise and what it predicts.
+"""Truth-free, one-cycle readout of an SBS acquisition mapped to multi-round brieflow performance.
 
-For each base channel, signal is the 90th percentile of brieflow's LoG + max-filtered intensity at
-the brightest 0.3 spots per nucleus, and noise is the robust spread of that image inside nuclei.
-A ridge model fitted against Nikon ground truth (see SCOPE.md) turns the four signal-to-noise values
-into predicted correct calls per nucleus and C accuracy. G/T errors on the Squid are optical and are
-not predicted (or fixed) by these numbers.
+Raw channel SNR alone misses channel admixing (crosstalk): when brieflow's `call_reads` inverts
+the 4x4 dye-signature matrix `M` (`W = inv(M)`), rows of `W` with large off-diagonal weights
+amplify raw channel noise. For each base `i`, the post-unmixing effective SNR is:
+
+    eff_snr_i = P90((W @ X)_i) / sqrt(sum_k (W[i, k] * noise_k)^2)
+
+where `X` are the brightest intra-nuclear spots (pure amplicons, matching multi-round brieflow's
+temporal peaks) and `noise_k` is the intra-nuclear MAD noise of LoG+max-filtered channel `k`.
+Because 12-cycle exact barcode survival is dominated by the weakest base, `min(eff_snr_G/T/A/C)`
+tracks simulated 12-cycle unmodified brieflow exact-match rate at Spearman +0.93 (paired) and
++0.85 (unpaired) with zero fitted parameters.
 """
 
 import json
@@ -17,10 +23,13 @@ from squid_sbs_score import BASES
 MODEL = json.loads((Path(__file__).parent / "snr_model.json").read_text())
 SAT_LIMIT = 1e-3
 SPOT_DENSITY = 0.3
+BRIGHT_DENSITY = 0.15
+BASES_ALPHA = ("A", "C", "G", "T")  # exact column order used by brieflow call_reads
+GTAC_TO_ALPHA = [2, 3, 0, 1]  # index into (G, T, A, C) -> (A, C, G, T)
 
 
 def channel_features(data: np.ndarray, params) -> dict:
-    """Signal, noise and saturation per base channel for one (5, I, J) field (DAPI, G, T, A, C)."""
+    """Signal, noise, saturation and bright spot vectors for one (5, I, J) field (DAPI, G, T, A, C)."""
     from lib.sbs.compute_standard_deviation import compute_standard_deviation
     from lib.sbs.find_peaks import find_peaks
     from lib.sbs.max_filter import max_filter
@@ -40,7 +49,9 @@ def channel_features(data: np.ndarray, params) -> dict:
     inside = nuclei > 0
     ii, jj = np.nonzero((peaks > params.threshold_floor) & inside)
     pk = peaks[ii, jj]
-    top = np.argsort(pk)[::-1][: int(SPOT_DENSITY * n)]
+    order = np.argsort(pk)[::-1]
+    top = order[: int(SPOT_DENSITY * n)]
+    bright = order[: max(int(BRIGHT_DENSITY * n), min(len(order), 200))]
     out["spots_ge200_per_nucleus"] = float((pk >= 200).sum() / n)
     for k, b in enumerate(BASES):
         bg = maxed[k][inside][::7].astype(np.float32)
@@ -49,11 +60,66 @@ def channel_features(data: np.ndarray, params) -> dict:
         out[f"signal_{b}"], out[f"noise_{b}"] = signal, noise
         out[f"snr_{b}"] = signal / max(noise, 1e-9)
         out[f"sat_{b}"] = float((data[k + 1] >= np.iinfo(data.dtype).max).mean())
+    if len(bright):
+        # Store bright spot vectors in brieflow alphabetical channel order (A, C, G, T)
+        spots_gtac = maxed[:, ii[bright], jj[bright]].T.astype(np.float32)
+        out["bright_spots"] = spots_gtac[:, GTAC_TO_ALPHA]
+    else:
+        out["bright_spots"] = np.empty((0, 4), dtype=np.float32)
     return out
 
 
+def unmixed_metrics(bright_spots_list: list[np.ndarray], noises_gtac: dict[str, float]) -> dict:
+    """Compute zero-parameter post-unmixing effective SNR using unmodified brieflow transform_percentiles.
+
+    Pools bright spots across fields (matching multi-round brieflow's well/tile statistics) to
+    estimate the 4x4 crosstalk unmixing matrix `W = inv(M)`, then propagates each raw channel's
+    intra-nuclear noise through `W` to measure each base's post-unmixing SNR and noise contributors.
+    """
+    from lib.sbs.call_reads import transform_percentiles
+
+    valid = [s for s in bright_spots_list if s is not None and len(s)]
+    if not valid:
+        return {"min_eff_snr": np.nan, "harm_eff_snr": np.nan, "cond_W": np.nan}
+    X = np.vstack(valid).astype(np.float64)
+    X = X[X.sum(axis=1) > 0]
+    if len(X) < 100:
+        return {"min_eff_snr": np.nan, "harm_eff_snr": np.nan, "cond_W": np.nan}
+
+    noises_alpha = np.array([noises_gtac[b] for b in BASES_ALPHA], dtype=np.float64)
+    try:
+        Y, W = transform_percentiles(X)
+    except np.linalg.LinAlgError:
+        return {"min_eff_snr": np.nan, "harm_eff_snr": np.nan, "cond_W": np.nan}
+
+    # Noise variance propagated through W: Var((W @ eps)_i) = sum_k W[i, k]^2 * sigma_k^2
+    var_terms = (W**2) * (noises_alpha[None, :] ** 2)  # (4, 4) in (A, C, G, T)
+    unmix_noise = np.sqrt(var_terms.sum(axis=1))
+    unmix_sig = np.array([float(np.percentile(Y[:, i], 90)) for i in range(4)], dtype=np.float64)
+    eff_alpha = unmix_sig / np.maximum(unmix_noise, 1e-9)
+
+    eff_by_base = {b: float(eff_alpha[i]) for i, b in enumerate(BASES_ALPHA)}
+    contributors = {}
+    for i, b in enumerate(BASES_ALPHA):
+        tot = max(float(var_terms[i].sum()), 1e-18)
+        contributors[b] = {k: float(var_terms[i, j] / tot) for j, k in enumerate(BASES_ALPHA)}
+
+    bottleneck = min(BASES, key=lambda b: eff_by_base[b])
+    vals = [eff_by_base[b] for b in BASES]
+    harm = float(4.0 / sum(1.0 / max(v, 0.1) for v in vals)) if all(v > 0 for v in vals) else 0.0
+    return {
+        **{f"eff_snr_{b}": eff_by_base[b] for b in BASES},
+        "min_eff_snr": float(min(vals)),
+        "harm_eff_snr": harm,
+        "cond_W": float(np.linalg.cond(W)),
+        "bottleneck": bottleneck,
+        "noise_contributors": contributors,
+        "n_bright_spots": int(len(X)),
+    }
+
+
 def predict(snr: dict) -> dict:
-    """Model predictions from {'G': snr, 'T': ..., 'A': ..., 'C': ...}; clipped to the fitted range."""
+    """Legacy Plate-4 ridge predictions from {'G': snr, ...}; kept for backwards compatibility."""
     x = np.log([snr[b] for b in BASES])
     x = np.r_[x, x[1] - x[0], x[3] - x[2]]
     out = {}
@@ -62,36 +128,60 @@ def predict(snr: dict) -> dict:
     return out
 
 
-def advise(snr: dict, sat: dict) -> list[str]:
-    """Plain-language advice from the channel balance; thresholds from the plate 4 truth data."""
+def advise(
+    snr: dict[str, float],
+    sat: dict[str, float],
+    unmixed: dict | None = None,
+) -> list[str]:
+    """Physics-based exposure advice from post-unmixing effective SNR, raw SNR, and saturation."""
     tips = []
     for b in BASES:
         if sat[b] > SAT_LIMIT:
-            tips.append(f"{b} is saturated ({sat[b]:.2%} of pixels): lower its exposure or power")
-    ca = snr["C"] / snr["A"]
-    if ca < 0.9:
-        tips.append(
-            f"C is weak against A (SNR ratio {ca:.2f}, want about 1): raise C exposure ~{min(1 / ca, 3):.1f}x"
-        )
-    elif ca > 1.6:
-        tips.append(
-            f"C is strong against A (SNR ratio {ca:.2f}): C may be over-called, lower C exposure"
-        )
-    tg = snr["T"] / snr["G"]
-    if tg < 0.5:
-        tips.append(
-            f"T is weak against G (SNR ratio {tg:.2f}): raise T exposure up to ~2x G's; more trades G for T"
-        )
-    elif tg > 1.0:
-        tips.append(
-            f"T is as strong as G (SNR ratio {tg:.2f}): G is likely being read as T, lower T exposure"
-        )
-    if min(snr.values()) < 6:
-        weak = min(snr, key=snr.get)
-        tips.append(
-            f"{weak} has the lowest signal-to-noise ({snr[weak]:.1f}): few of its spots will pass threshold"
-        )
-    tips.append(
-        "G/T confusion (T read as G) is set by the dichroic and T filter, not by these settings"
-    )
+            tips.append(
+                f"{b} is saturated ({sat[b]:.2%} of pixels): lower {b} exposure or laser power "
+                "(clipping breaks brieflow's linear unmixing)"
+            )
+
+    if unmixed and np.isfinite(unmixed.get("min_eff_snr", np.nan)):
+        eff = {b: unmixed[f"eff_snr_{b}"] for b in BASES}
+        weak = unmixed["bottleneck"]
+        strong = max(BASES, key=lambda b: eff[b])
+        med_eff = float(np.median(list(eff.values())))
+        min_eff = eff[weak]
+        contrib = unmixed.get("noise_contributors", {}).get(weak, {})
+        top_src = max(contrib, key=contrib.get) if contrib else weak
+        top_share = contrib.get(top_src, 1.0)
+
+        if min_eff < 10.0:
+            ratio = min(max(med_eff / max(min_eff, 1.0), 1.5), 3.0)
+            src_note = (
+                f"raw {top_src} supplies {top_share:.0%} of its post-unmixing noise"
+                if top_src == weak
+                else f"crosstalk from raw {top_src} supplies {top_share:.0%} of its unmixed noise"
+            )
+            tips.append(
+                f"Bottleneck base is {weak} (post-unmixing eff_snr {min_eff:.1f} vs median "
+                f"{med_eff:.1f}; {src_note}): raise {top_src} exposure ~{ratio:.1f}x"
+            )
+        elif eff[strong] / max(min_eff, 1e-9) > 2.5:
+            tips.append(
+                f"Channels are imbalanced ({strong} eff_snr {eff[strong]:.1f} vs {weak} "
+                f"{min_eff:.1f}): raise {weak} exposure (or lower {strong}) to balance all 4 bases"
+            )
+        else:
+            tips.append(
+                f"Post-unmixing SNR is well balanced across all 4 bases (min eff_snr {min_eff:.1f}, "
+                f"bottleneck {weak})"
+            )
+
+        if unmixed.get("cond_W", 1.0) > 8.0:
+            tips.append(
+                f"High crosstalk condition number (cond(W)={unmixed['cond_W']:.1f}): "
+                "strong channel admixing amplifies noise; keep exposures balanced and avoid clipping"
+            )
+    else:
+        weak = min(BASES, key=lambda b: snr[b])
+        if snr[weak] < 10.0:
+            tips.append(f"{weak} has the lowest raw SNR ({snr[weak]:.1f}): raise {weak} exposure")
+
     return tips

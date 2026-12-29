@@ -291,47 +291,62 @@ def _snr_field(job: tuple) -> dict:
     return {"well": well, "fov": fov, **channel_features(load_field(acq, well, fov, crop), params)}
 
 
+def _map_jobs(fn, jobs: list, n_jobs: int) -> list:
+    """Run jobs in a process pool when n_jobs > 1, falling back to serial if SemLock is blocked."""
+    if n_jobs > 1:
+        try:
+            with ProcessPoolExecutor(n_jobs) as pool:
+                return list(pool.map(fn, jobs))
+        except PermissionError:
+            pass
+    return [fn(j) for j in jobs]
+
+
 def cmd_optimize(args: argparse.Namespace) -> None:
-    """Rank one or more acquisitions of one cycle by channel signal-to-noise; advise on exposures."""
+    """Rank one or more SBS acquisitions of one cycle by post-unmixing effective SNR."""
     from squid_sbs_score.call import CallParams
-    from squid_sbs_score.snr import MODEL, advise, predict
+    from squid_sbs_score.snr import SAT_LIMIT, advise, unmixed_metrics
 
     params = CallParams(nuclei_area_min=args.nuclei_area[0], nuclei_area_max=args.nuclei_area[1])
-    rows, tips = [], {}
+    rows, tips, details = [], {}, {}
     for acq in args.acq:
         fields = pick_fields(list_fields(acq, args.wells), args.fields)
         if not fields:
             raise SystemExit(f"no complete fields found under {acq}")
         jobs = [(acq, w, f, args.crop, params) for w, f in fields]
-        if args.jobs > 1:
-            with ProcessPoolExecutor(args.jobs) as pool:
-                per_field = pd.DataFrame(list(pool.map(_snr_field, jobs)))
-        else:
-            per_field = pd.DataFrame([_snr_field(j) for j in jobs])
-        per_field = (
-            per_field.dropna(subset=["snr_G"]) if "snr_G" in per_field else per_field.iloc[:0]
-        )
-        if per_field.empty:
+        field_dicts = _map_jobs(_snr_field, jobs, args.jobs)
+        valid_fields = [d for d in field_dicts if np.isfinite(d.get("snr_G", np.nan))]
+        if not valid_fields:
             raise SystemExit(f"no field under {acq} had enough nuclei")
+
+        per_field = pd.DataFrame(
+            [{k: v for k, v in d.items() if k != "bright_spots"} for d in valid_fields]
+        )
         snr = {b: float(per_field[f"snr_{b}"].median()) for b in BASES}
+        noise = {b: float(per_field[f"noise_{b}"].median()) for b in BASES}
         sat = {b: float(per_field[f"sat_{b}"].max()) for b in BASES}
-        pred = predict(snr)
+        unmixed = unmixed_metrics([d.get("bright_spots") for d in valid_fields], noise)
         name = Path(acq).name if Path(acq).name != "0" else Path(acq).parent.name
         rows.append(
             {
                 "acquisition": name,
-                "fields": len(per_field),
+                "fields": len(valid_fields),
+                "min_eff_snr": unmixed.get("min_eff_snr", np.nan),
+                **{f"eff_{b}": unmixed.get(f"eff_snr_{b}", np.nan) for b in BASES},
+                "bottleneck": unmixed.get("bottleneck", "?"),
+                "cond_W": unmixed.get("cond_W", np.nan),
                 **{f"snr_{b}": snr[b] for b in BASES},
-                "pred_correct_per_nucleus": pred["correct"],
-                "pred_C_accuracy": pred["acc_C"],
-                "pred_nuclei_called": pred["call_rate"],
-                "saturated": any(v > 1e-3 for v in sat.values()),
+                "saturated": any(v > SAT_LIMIT for v in sat.values()),
             }
         )
-        tips[name] = advise(snr, sat)
-    table = pd.DataFrame(rows).sort_values(
-        ["saturated", "pred_correct_per_nucleus"], ascending=[True, False]
-    )
+        tips[name] = advise(snr, sat, unmixed)
+        details[name] = {
+            "snr": snr,
+            "noise": noise,
+            "sat": sat,
+            "unmixed": unmixed,
+        }
+    table = pd.DataFrame(rows).sort_values(["saturated", "min_eff_snr"], ascending=[True, False])
     print(table.round(3).to_string(index=False))
     for name in table["acquisition"]:
         print(f"\n{name}:")
@@ -340,12 +355,92 @@ def cmd_optimize(args: argparse.Namespace) -> None:
     best = table.iloc[0]
     print(f"\nBest: {best['acquisition']}" + (" (but saturated)" if best["saturated"] else ""))
     print(
-        f"Model fitted on: {MODEL['fitted_on']}. Predictions are relative; confirm on a new chemistry."
+        "Ranked by zero-parameter post-unmixing min_eff_snr (brieflow W = inv(M) noise propagation)."
     )
     if args.out:
         Path(args.out).mkdir(parents=True, exist_ok=True)
         (Path(args.out) / "optimize.json").write_text(
-            json.dumps({"table": table.to_dict("records"), "advice": tips}, indent=2)
+            json.dumps(
+                {"table": table.to_dict("records"), "advice": tips, "details": details}, indent=2
+            )
+        )
+
+
+def _phenotype_field(job: tuple) -> dict:
+    from squid_sbs_score.phenotype import evaluate_phenotype_field, load_phenotype_field
+
+    acq, well, fov, channels, dapi_ch, cyto_ch, crop, params = job
+    imgs = load_phenotype_field(acq, well, fov, channels, crop)
+    return {"well": well, "fov": fov, **evaluate_phenotype_field(imgs, dapi_ch, cyto_ch, params)}
+
+
+def cmd_optimize_phenotype(args: argparse.Namespace) -> None:
+    """Segment nuclei/cells with brieflow and rank phenotype acquisitions by compartment SNR."""
+    from squid_sbs_score.call import CallParams
+    from squid_sbs_score.phenotype import (
+        SAT_LIMIT,
+        advise_phenotype,
+        list_phenotype_fields,
+    )
+
+    params = CallParams(nuclei_area_min=args.nuclei_area[0], nuclei_area_max=args.nuclei_area[1])
+    rows, tips, per_acq_fields = [], {}, {}
+    for acq in args.acq:
+        all_fields, channels = list_phenotype_fields(acq, args.channels, args.wells)
+        if not all_fields:
+            raise SystemExit(f"no complete phenotype fields found under {acq}")
+        fields = pick_fields(all_fields, args.fields)
+        dapi_ch = args.dapi_channel
+        if dapi_ch not in channels:
+            raise SystemExit(f"DAPI channel {dapi_ch!r} not found in {channels}")
+        cyto_ch = args.cyto_channel
+        if cyto_ch is None:
+            others = [c for c in channels if c != dapi_ch]
+            cyto_ch = others[0] if others else None
+        jobs = [(acq, w, f, channels, dapi_ch, cyto_ch, args.crop, params) for w, f in fields]
+        f_rows = _map_jobs(_phenotype_field, jobs, args.jobs)
+        df = pd.DataFrame(f_rows)
+        snr = {c: float(df[f"snr_{c}"].median()) for c in channels}
+        dyn = {c: float(df[f"dyn_{c}"].median()) for c in channels}
+        sat = {c: float(df[f"sat_{c}"].max()) for c in channels}
+        shift = {c: float(df[f"shift_{c}"].median()) for c in channels}
+        seg_warns = [w for wl in df["warnings"] for w in wl]
+        name = Path(acq).name if Path(acq).name != "0" else Path(acq).parent.name
+        min_snr = float(np.nanmin(list(snr.values())))
+        rows.append(
+            {
+                "acquisition": name,
+                "fields": len(df),
+                "nuclei_med": int(round(df["n_nuclei"].median())),
+                "cells_med": int(round(df["n_cells"].median())),
+                "focus": float(df["focus"].median()),
+                "min_snr": min_snr,
+                **{f"snr_{c}": snr[c] for c in channels},
+                **{f"dyn_{c}": dyn[c] for c in channels},
+                "saturated": any(v > SAT_LIMIT for v in sat.values()),
+                "seg_warnings": len(seg_warns),
+            }
+        )
+        tips[name] = advise_phenotype(channels, snr, dyn, sat, shift, seg_warns)
+        per_acq_fields[name] = f_rows
+
+    table = pd.DataFrame(rows).sort_values(
+        ["saturated", "seg_warnings", "min_snr"], ascending=[True, True, False]
+    )
+    print(table.round(3).to_string(index=False))
+    for name in table["acquisition"]:
+        print(f"\n{name}:")
+        for tip in tips[name]:
+            print(f"  - {tip}")
+    best = table.iloc[0]
+    print(f"\nBest: {best['acquisition']}" + (" (but saturated)" if best["saturated"] else ""))
+    if args.out:
+        Path(args.out).mkdir(parents=True, exist_ok=True)
+        (Path(args.out) / "optimize_phenotype.json").write_text(
+            json.dumps(
+                {"table": table.to_dict("records"), "advice": tips, "fields": per_acq_fields},
+                indent=2,
+            )
         )
 
 
@@ -389,6 +484,13 @@ def cmd_pair(args: argparse.Namespace) -> None:
     (out / "pair.json").write_text(json.dumps(result, indent=2))
     reads.to_parquet(out / "pair_reads.parquet")
     print(json.dumps(result, indent=2))
+
+
+def cmd_ui(args: argparse.Namespace) -> None:
+    """Launch the local Squid Optical Optimizer web UI."""
+    from squid_sbs_score.web.server import serve
+
+    serve(host=args.host, port=args.port, open_browser=not args.no_browser)
 
 
 def main() -> None:
@@ -454,7 +556,7 @@ def main() -> None:
     k.add_argument("--jobs", type=int, default=1)
     k.set_defaults(func=cmd_check)
     o = sub.add_parser(
-        "optimize", help="one-cycle readout: rank acquisitions by channel signal-to-noise"
+        "optimize", help="one-cycle SBS readout: rank acquisitions by post-unmixing effective SNR"
     )
     o.add_argument("--acq", required=True, nargs="+", help="one acquisition (preflight) or several")
     o.add_argument("--out")
@@ -464,6 +566,28 @@ def main() -> None:
     o.add_argument("--nuclei-area", type=int, nargs=2, default=[20, 700], metavar=("MIN", "MAX"))
     o.add_argument("--jobs", type=int, default=1)
     o.set_defaults(func=cmd_optimize)
+    op = sub.add_parser(
+        "optimize-phenotype",
+        help="phenotype preflight/optimizer: brieflow segmentation + compartment SNR across channels",
+    )
+    op.add_argument(
+        "--acq", required=True, nargs="+", help="one acquisition (preflight) or several"
+    )
+    op.add_argument("--out")
+    op.add_argument(
+        "--channels", nargs="+", help="channel names (default: auto-discover from tiffs)"
+    )
+    op.add_argument("--dapi-channel", default="DAPI", help="nuclear stain channel name")
+    op.add_argument(
+        "--cyto-channel",
+        help="cytoplasm/cell stain channel for brieflow segment_cells (default: first non-DAPI channel)",
+    )
+    op.add_argument("--wells", nargs="+")
+    op.add_argument("--fields", type=int, default=4)
+    op.add_argument("--crop", type=int)
+    op.add_argument("--nuclei-area", type=int, nargs=2, default=[20, 700], metavar=("MIN", "MAX"))
+    op.add_argument("--jobs", type=int, default=1)
+    op.set_defaults(func=cmd_optimize_phenotype)
     c = sub.add_parser("compare", help="tabulate several scored acquisitions")
     c.add_argument("dirs", nargs="+")
     c.add_argument(
@@ -490,6 +614,11 @@ def main() -> None:
     )
     p.add_argument("--jobs", type=int, default=1)
     p.set_defaults(func=cmd_pair)
+    u = sub.add_parser("ui", help="launch the local Squid Optical Optimizer web UI")
+    u.add_argument("--host", default="127.0.0.1", help="bind host (use 0.0.0.0 for LAN/SSH)")
+    u.add_argument("--port", type=int, default=8765, help="port to serve on")
+    u.add_argument("--no-browser", action="store_true", help="do not auto-open browser tab")
+    u.set_defaults(func=cmd_ui)
     args = parser.parse_args()
     args.func(args)
 

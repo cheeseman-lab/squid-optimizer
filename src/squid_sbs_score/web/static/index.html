@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Squid Optical Optimizer</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-dot"></div>
+      <div>
+        <h1>Squid Optical Optimizer</h1>
+        <p class="subtitle">Brieflow-aligned 1-cycle SBS &amp; Phenotype preflight</p>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="sbs">SBS Optimize</button>
+      <button class="tab" data-tab="phenotype">Phenotype Optimize</button>
+      <button class="tab" data-tab="live">Live Squid Loop</button>
+    </nav>
+    <div class="squid-pill" id="squid-pill" title="Click to refresh Squid TCP server (127.0.0.1:5050)">
+      <span class="dot offline" id="squid-dot"></span>
+      <span id="squid-pill-text">Checking Squid...</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ======================== SBS TAB ======================== -->
+    <section id="tab-sbs" class="tab-panel active">
+      <div class="card controls-card">
+        <div class="card-head">
+          <div>
+            <h2>SBS Single-Cycle Optimizer</h2>
+            <p class="muted">
+              Ranks acquisitions by zero-parameter <strong>post-unmixing <code>min_eff_snr</code></strong>
+              (brieflow <code>W = inv(M)</code> noise propagation — tracks 12-cycle brieflow exact match at Spearman +0.93).
+            </p>
+          </div>
+          <button class="btn secondary" id="btn-browse-sbs">+ Browse Folders</button>
+        </div>
+
+        <div class="selected-list" id="sbs-selected-list">
+          <div class="empty-hint">No acquisitions selected yet. Click <strong>+ Browse Folders</strong> to add 1 or more SBS test runs.</div>
+        </div>
+
+        <div class="controls-row">
+          <label>
+            Objective / Nuclei area
+            <select id="sbs-objective">
+              <option value="20,700" selected>4x (20 - 700 px)</option>
+              <option value="150,4000">10x (150 - 4000 px)</option>
+            </select>
+          </label>
+          <label>
+            FOVs per acquisition
+            <input type="number" id="sbs-fields" value="4" min="1" max="24" />
+          </label>
+          <div class="spacer"></div>
+          <button class="btn ghost" id="btn-sbs-clear">Clear</button>
+          <button class="btn primary" id="btn-run-sbs">Run SBS Analysis</button>
+        </div>
+
+        <div class="progress-wrap hidden" id="sbs-progress">
+          <div class="progress-bar"><div class="progress-fill" id="sbs-progress-fill"></div></div>
+          <div class="progress-text" id="sbs-progress-text">Starting...</div>
+        </div>
+      </div>
+
+      <div id="sbs-results" class="results-area hidden"></div>
+    </section>
+
+    <!-- ======================== PHENOTYPE TAB ======================== -->
+    <section id="tab-phenotype" class="tab-panel">
+      <div class="card controls-card">
+        <div class="card-head">
+          <div>
+            <h2>Phenotype Preflight &amp; Optimizer</h2>
+            <p class="muted">
+              Runs brieflow watershed <code>segment_nuclei</code> + <code>segment_cells</code> and evaluates
+              per-channel compartment SNR, dynamic range, saturation, and focus.
+            </p>
+          </div>
+          <button class="btn secondary" id="btn-browse-pheno">+ Browse Folders</button>
+        </div>
+
+        <div class="selected-list" id="pheno-selected-list">
+          <div class="empty-hint">No phenotype folders selected yet. Click <strong>+ Browse Folders</strong> to pick acquisition folders.</div>
+        </div>
+
+        <div class="controls-row">
+          <label>
+            Objective / Nuclei area
+            <select id="pheno-objective">
+              <option value="150,4000" selected>10x (150 - 4000 px)</option>
+              <option value="20,700">4x (20 - 700 px)</option>
+            </select>
+          </label>
+          <label>
+            FOVs per acquisition
+            <input type="number" id="pheno-fields" value="4" min="1" max="24" />
+          </label>
+          <label>
+            DAPI channel
+            <input type="text" id="pheno-dapi" value="DAPI" />
+          </label>
+          <label>
+            Cyto channel (optional)
+            <input type="text" id="pheno-cyto" placeholder="auto" />
+          </label>
+          <div class="spacer"></div>
+          <button class="btn ghost" id="btn-pheno-clear">Clear</button>
+          <button class="btn primary" id="btn-run-pheno">Run Phenotype Analysis</button>
+        </div>
+
+        <div class="progress-wrap hidden" id="pheno-progress">
+          <div class="progress-bar"><div class="progress-fill" id="pheno-progress-fill"></div></div>
+          <div class="progress-text" id="pheno-progress-text">Starting...</div>
+        </div>
+      </div>
+
+      <div id="pheno-results" class="results-area hidden"></div>
+    </section>
+
+    <!-- ======================== LIVE SQUID TAB ======================== -->
+    <section id="tab-live" class="tab-panel">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>Live Squid Auto-Optimize Loop</h2>
+            <p class="muted">
+              Connects to Squid's TCP server (<code>127.0.0.1:5050</code>), snaps fixed FOVs using
+              <code>set_microscope_mode</code>, scores each round with brieflow, and converges exposures
+              <strong>without modifying your saved channel profile</strong>.
+            </p>
+          </div>
+          <button class="btn secondary" id="btn-refresh-squid">Refresh Squid Status</button>
+        </div>
+
+        <div class="status-grid" id="live-status-grid">
+          <div class="stat-box"><span class="stat-lbl">Connection</span><strong id="st-conn">Checking...</strong></div>
+          <div class="stat-box"><span class="stat-lbl">MCP Python Exec</span><strong id="st-pyexec">—</strong></div>
+          <div class="stat-box"><span class="stat-lbl">Objective</span><strong id="st-obj">—</strong></div>
+          <div class="stat-box"><span class="stat-lbl">Stage (x, y, z mm)</span><strong id="st-pos">—</strong></div>
+        </div>
+
+        <div class="callout warn hidden" id="live-pyexec-warn">
+          <strong>Python Exec is disabled in Squid.</strong> To run live auto-optimization, open the Squid GUI and enable
+          <em>Settings → Enable MCP Python Exec</em>, then click <strong>Refresh Squid Status</strong>.
+        </div>
+
+        <div class="callout info">
+          <strong>Camera floor note:</strong> In software-trigger mode on this Squid, exposures below ~150 ms behave identically to ~150 ms.
+          When dimming a saturated channel already at ≤150 ms, the optimizer automatically lowers laser power instead of exposure.
+        </div>
+
+        <div class="controls-row">
+          <label>
+            Mode
+            <select id="live-mode">
+              <option value="sbs" selected>SBS (4-color MiSeq)</option>
+              <option value="phenotype">Phenotype (custom channels)</option>
+            </select>
+          </label>
+          <label>
+            Objective / Nuclei area
+            <select id="live-objective">
+              <option value="20,700" selected>4x (20 - 700 px)</option>
+              <option value="150,4000">10x (150 - 4000 px)</option>
+            </select>
+          </label>
+          <label>
+            Fixed FOVs
+            <input type="number" id="live-fovs" value="4" min="1" max="9" />
+          </label>
+          <label>
+            Grid step (mm)
+            <input type="number" id="live-step" value="3.5" step="0.5" min="0.5" max="10" />
+          </label>
+          <label>
+            Max iterations
+            <input type="number" id="live-iters" value="3" min="1" max="6" />
+          </label>
+          <label>
+            Target SNR
+            <input type="number" id="live-target" value="12" min="4" max="30" />
+          </label>
+        </div>
+
+        <div class="subhead-row">
+          <h3>Starting Channel Settings</h3>
+          <div class="btn-group">
+            <button class="btn ghost small" id="btn-load-kc-defaults">Load Recommended 4x SBS</button>
+            <button class="btn ghost small" id="btn-load-squid-ch">Pull From Live Squid</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table" id="live-channels-table">
+            <thead>
+              <tr>
+                <th>Use</th>
+                <th>Squid Channel Name</th>
+                <th>File Tag</th>
+                <th>Exposure (ms)</th>
+                <th>Laser Power (%)</th>
+                <th>Analog Gain</th>
+              </tr>
+            </thead>
+            <tbody id="live-channels-body"></tbody>
+          </table>
+        </div>
+
+        <div class="controls-row" style="margin-top: 14px;">
+          <div class="spacer"></div>
+          <button class="btn danger hidden" id="btn-stop-live">Stop Safely</button>
+          <button class="btn primary" id="btn-start-live">Start Live Auto-Optimize</button>
+        </div>
+      </div>
+
+      <div class="card hidden" id="live-run-card">
+        <div class="card-head">
+          <h3>Live Optimization Progress</h3>
+          <span class="badge" id="live-run-badge">Running</span>
+        </div>
+        <pre class="live-log" id="live-log"></pre>
+        <div id="live-iterations-out"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ======================== FOLDER BROWSER MODAL ======================== -->
+  <div class="modal-backdrop hidden" id="browser-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Select Squid Acquisition Folders</h3>
+        <button class="btn ghost small" id="btn-close-browser">✕</button>
+      </div>
+      <div class="bookmarks" id="browser-bookmarks"></div>
+      <div class="browser-pathbar">
+        <button class="btn ghost small" id="btn-browser-up">↑ Up</button>
+        <input type="text" id="browser-path-input" />
+        <button class="btn secondary small" id="btn-browser-go">Go</button>
+        <button class="btn primary small hidden" id="btn-browser-add-here">+ Add This Folder</button>
+        <button class="btn secondary small hidden" id="btn-browser-add-all">+ Add All Acqs Here</button>
+      </div>
+      <div class="browser-list" id="browser-list"></div>
+      <div class="modal-foot">
+        <span class="muted" id="browser-selection-count">0 folders selected</span>
+        <button class="btn primary" id="btn-browser-done">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
