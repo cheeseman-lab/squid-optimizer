@@ -31,7 +31,7 @@ real information at these settings.
 
 Remaining bias in that test: C→C only 9%, G→T 11%, T→A 40%. C is under-called and G/T mix.
 
-`squid-sbs-score pair` reproduces this test (see README). It needs a chemistry cycle between the
+`squid-optimizer pair` reproduces this test (see README). It needs a chemistry cycle between the
 two acquisitions, so it is the validation step, not the inner loop.
 
 ## What is known about this scope

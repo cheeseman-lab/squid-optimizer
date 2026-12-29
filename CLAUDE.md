@@ -8,15 +8,15 @@ Scores Squid SBS imaging with brieflow read calling and no ground truth, for tun
 settings. Read `HANDOFF.md` before changing settings on the scope or interpreting a score, and
 `README.md` for usage.
 
-- `src/squid_sbs_score/call.py`: single-cycle brieflow chain for one field
-- `src/squid_sbs_score/score.py`: separation, Q, read rate, base mix
-- `src/squid_sbs_score/pair.py`: before/after same-base test across one chemistry cycle
-- `src/squid_sbs_score/api.py`: `score_images` for arrays in memory
-- `src/squid_sbs_score/report.py`: `report`, one-round summary of an existing SBS or phenotype run
-- `src/squid_sbs_score/snr.py`: per-base signal-to-noise after unmixing, behind `optimize`
-- `src/squid_sbs_score/phenotype.py`: phenotype segmentation and channel checks
-- `src/squid_sbs_score/web/`: local web UI (`ui`), including the live-scope panel
-- `src/squid_sbs_score/cli.py`: `report`, `check`, `score`, `optimize`, `optimize-phenotype`,
+- `src/squid_optimizer/call.py`: single-cycle brieflow chain for one field
+- `src/squid_optimizer/score.py`: separation, Q, read rate, base mix
+- `src/squid_optimizer/pair.py`: before/after same-base test across one chemistry cycle
+- `src/squid_optimizer/api.py`: `score_images` for arrays in memory
+- `src/squid_optimizer/report.py`: `report`, one-round summary of an existing SBS or phenotype run
+- `src/squid_optimizer/snr.py`: per-base signal-to-noise after unmixing, behind `optimize`
+- `src/squid_optimizer/phenotype.py`: phenotype segmentation and channel checks
+- `src/squid_optimizer/web/`: local web UI (`ui`), including the live-scope panel
+- `src/squid_optimizer/cli.py`: `report`, `check`, `score`, `optimize`, `optimize-phenotype`,
   `compare`, `pair`, `ui`
 
 ## Development Setup
@@ -69,8 +69,8 @@ python_exec enabled in the Squid GUI. `SCOPE.md` has the measurements behind eac
    Exposures below ~150 ms all behave like ~150 ms.
 3. Start from G 300 / T 600 / A 100 / C 500 ms at 4x and vary one channel at a time. Do not raise G
    together with T.
-4. `squid-sbs-score check --acq <base>/<setting>` on the first setting, then
-   `squid-sbs-score optimize --acq <base>/*`. Follow its advice lines, re-image, repeat once or twice.
+4. `squid-optimizer check --acq <base>/<setting>` on the first setting, then
+   `squid-optimizer optimize --acq <base>/*`. Follow its advice lines, re-image, repeat once or twice.
 5. Report the settings; do not overwrite the saved channel profile unless asked. Confirm a winner
    against ground truth (`scripts/nikon_truth/`, if the plate was sequenced on the Nikon) or with a
    multi-cycle run before a screen.

@@ -9,8 +9,8 @@ from scipy import ndimage as ndi
 from skimage.filters import threshold_otsu
 from skimage.measure import regionprops
 
-import squid_sbs_score  # noqa: F401  (puts the brieflow workflow on sys.path)
-from squid_sbs_score import BASES
+import squid_optimizer  # noqa: F401  (puts the brieflow workflow on sys.path)
+from squid_optimizer import BASES
 
 import lib.shared.segment_watershed as _sw  # noqa: E402
 from lib.sbs.call_reads import call_reads  # noqa: E402
@@ -46,7 +46,7 @@ def correct_position(bases: pd.DataFrame, field_px: int = 4168) -> pd.DataFrame:
     median. Both dyes of a pair drift the same way, so the fit is on all spots, with one round of
     outlier rejection. Returns a corrected copy; call_reads is unchanged.
     """
-    from squid_sbs_score import PAIRS
+    from squid_optimizer import PAIRS
 
     out = bases.copy()
     wide = out.pivot_table(index="read", columns="channel", values="intensity")

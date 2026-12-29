@@ -8,7 +8,7 @@ focus, and too few spots to call at the target read density.
 import numpy as np
 from scipy import ndimage as ndi
 
-from squid_sbs_score import BASES
+from squid_optimizer import BASES
 
 # thresholds for warnings; deliberately loose, they are meant to catch broken fields
 MIN_NUCLEI = 500
@@ -27,7 +27,7 @@ def check_field(data: np.ndarray, params, target_reads_per_nucleus: float = 0.5)
     """Check one (5, I, J) field in DAPI, G, T, A, C order; returns metrics and warnings."""
     from skimage.filters import threshold_otsu
 
-    from squid_sbs_score.call import detect_spots, nuclei_threshold, saturation, segment
+    from squid_optimizer.call import detect_spots, nuclei_threshold, saturation, segment
 
     dapi = data[0]
     thr = nuclei_threshold(dapi)

@@ -15,31 +15,31 @@ from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 
-from squid_sbs_score import BASES
-from squid_sbs_score.call import CallParams, segment
-from squid_sbs_score.io import list_fields, load_field, pick_fields
-from squid_sbs_score.phenotype import (
+from squid_optimizer import BASES
+from squid_optimizer.call import CallParams, segment
+from squid_optimizer.io import list_fields, load_field, pick_fields
+from squid_optimizer.phenotype import (
     SAT_LIMIT as PHENO_SAT_LIMIT,
 )
-from squid_sbs_score.phenotype import (
+from squid_optimizer.phenotype import (
     advise_phenotype,
     discover_channels,
     evaluate_phenotype_field,
     list_phenotype_fields,
     load_phenotype_field,
 )
-from squid_sbs_score.snr import (
+from squid_optimizer.snr import (
     SAT_LIMIT as SBS_SAT_LIMIT,
 )
-from squid_sbs_score.snr import (
+from squid_optimizer.snr import (
     advise as advise_sbs,
 )
-from squid_sbs_score.snr import (
+from squid_optimizer.snr import (
     channel_features,
     unmixed_metrics,
 )
-from squid_sbs_score.web.live_squid import SquidClient, run_live_optimization
-from squid_sbs_score.web.visuals import render_phenotype_preview, render_sbs_preview
+from squid_optimizer.web.live_squid import SquidClient, run_live_optimization
+from squid_optimizer.web.visuals import render_phenotype_preview, render_sbs_preview
 
 STATIC_DIR = Path(__file__).parent / "static"
 DEFAULT_OUT_ROOT = (

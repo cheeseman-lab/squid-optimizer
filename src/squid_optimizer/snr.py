@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-from squid_sbs_score import BASES
+from squid_optimizer import BASES
 
 MODEL = json.loads((Path(__file__).parent / "snr_model.json").read_text())
 SAT_LIMIT = 1e-3
@@ -35,7 +35,7 @@ def channel_features(data: np.ndarray, params, nuclei: np.ndarray | None = None)
     from lib.sbs.max_filter import max_filter
     from lib.shared.log_filter import log_filter
 
-    from squid_sbs_score.call import segment
+    from squid_optimizer.call import segment
 
     if nuclei is None:
         nuclei = segment(data[0], params)

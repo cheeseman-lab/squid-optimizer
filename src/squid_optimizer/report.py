@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from squid_sbs_score import BASES, CHANNELS
+from squid_optimizer import BASES, CHANNELS
 
 # nucleus area limits in pixels at 4x (0.94 um per pixel); scaled by (magnification / 4) ** 2
 AREA_4X = (20, 700)
@@ -56,16 +56,16 @@ def nuclei_area_limits(magnification: float | None) -> tuple[int, int]:
 
 def detect_kind(acq: str | Path) -> str:
     """`sbs` if the folder has the five SBS channels, else `phenotype`."""
-    from squid_sbs_score.phenotype import discover_channels
+    from squid_optimizer.phenotype import discover_channels
 
     return "sbs" if set(CHANNELS) <= set(discover_channels(acq)) else "phenotype"
 
 
 def sbs_field(data: np.ndarray, params, threshold_peaks: float = THRESHOLD_PEAKS) -> dict:
     """Spots, called reads and channel signal-to-noise for one (5, I, J) field."""
-    from squid_sbs_score.call import call, detect_spots, segment
-    from squid_sbs_score.check import focus_metric
-    from squid_sbs_score.snr import channel_features
+    from squid_optimizer.call import call, detect_spots, segment
+    from squid_optimizer.check import focus_metric
+    from squid_optimizer.snr import channel_features
 
     nuclei = segment(data[0], params)
     n = int(nuclei.max())
@@ -99,7 +99,7 @@ def sbs_field(data: np.ndarray, params, threshold_peaks: float = THRESHOLD_PEAKS
 
 def summarize_sbs(fields: list[dict]) -> tuple[dict, list[str]]:
     """Pool SBS field rows into one summary and a list of warnings."""
-    from squid_sbs_score.snr import advise, unmixed_metrics
+    from squid_optimizer.snr import advise, unmixed_metrics
 
     ok = [f for f in fields if "snr_G" in f]
     warn = []
@@ -152,7 +152,7 @@ def summarize_sbs(fields: list[dict]) -> tuple[dict, list[str]]:
 
 def summarize_phenotype(fields: list[dict], channels: list[str]) -> tuple[dict, list[str]]:
     """Pool phenotype field rows into one summary and a list of warnings."""
-    from squid_sbs_score.phenotype import advise_phenotype
+    from squid_optimizer.phenotype import advise_phenotype
 
     summary = {
         "kind": "phenotype",

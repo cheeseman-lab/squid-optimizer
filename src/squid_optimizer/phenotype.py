@@ -15,9 +15,9 @@ from skimage.filters import threshold_otsu
 from skimage.measure import regionprops
 from skimage.registration import phase_cross_correlation
 
-from squid_sbs_score.call import CallParams, nuclei_threshold
-from squid_sbs_score.check import MAX_THRESHOLD_SHIFT, MIN_NUCLEI, focus_metric
-from squid_sbs_score.io import image_dir
+from squid_optimizer.call import CallParams, nuclei_threshold
+from squid_optimizer.check import MAX_THRESHOLD_SHIFT, MIN_NUCLEI, focus_metric
+from squid_optimizer.io import image_dir
 
 TIFF_RE = re.compile(
     r"^([A-Z]\d+)_(\d+)_0_(.+)\.tiff$"

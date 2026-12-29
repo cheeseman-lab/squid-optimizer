@@ -297,7 +297,7 @@ C) but not on G/T, which exposure cannot fix anyway. Fitted on one plate at one 
 
 ## `optimize` command
 
-`squid-sbs-score optimize --acq <A> <B> ...` implements the readout above (`snr.py`, model in
+`squid-optimizer optimize --acq <A> <B> ...` implements the readout above (`snr.py`, model in
 `snr_model.json`, fitted on all 133 field-settings). On today's folders it ranks C600 > T800+C300 >
 S4 > S2 > T600+C300 > T1200 > T450+C300 > reference; truth (correct calls per nucleus) has
 S2 0.78, C600 0.76, T800+C300 0.69, T600+C300 0.69, T450+C300 0.65, S4 0.62, T1200 0.61, reference
@@ -318,7 +318,7 @@ settings (9), 0.85 on the unpaired settings (18); raw minimum SNR gives 0.13 and
 exact match is 1.7% at the reference and 8.3% at 300/600/100/500. This is still one plate at one
 cycle, and a simulation: no real multi-cycle Squid run has been compared.
 
-The local web UI (`squid-sbs-score ui`), `optimize-phenotype` and `phenotype.py` date from the same
+The local web UI (`squid-optimizer ui`), `optimize-phenotype` and `phenotype.py` date from the same
 day. The UI's live-scope panel needs the Squid GUI control server (port 5050) with python_exec on.
 
 ## Next

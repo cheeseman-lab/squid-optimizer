@@ -8,8 +8,8 @@ barcode positions and below chance; carryover or stuck calls push it above.
 import numpy as np
 import pandas as pd
 
-from squid_sbs_score import BASES
-from squid_sbs_score.io import load_field
+from squid_optimizer import BASES
+from squid_optimizer.io import load_field
 
 
 def call_pair(
@@ -24,7 +24,7 @@ def call_pair(
     from lib.sbs.max_filter import max_filter
     from lib.shared.log_filter import log_filter
 
-    from squid_sbs_score.call import segment
+    from squid_optimizer.call import segment
 
     raw = np.array([load_field(acq_before, well, fov), load_field(acq_after, well, fov)])
     aligned = np.asarray(

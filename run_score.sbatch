@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=mdiberna_squid_sbs_score
+#SBATCH --job-name=mdiberna_squid_optimizer
 #SBATCH --partition=20
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -12,4 +12,4 @@
 # Usage: sbatch run_score.sbatch score --acq <acquisition folder> --out out/<name> [--fields 4 ...]
 eval "$(conda shell.bash hook)" && conda activate brieflow_zion
 cd "$SLURM_SUBMIT_DIR"
-PYTHONPATH=src python -m squid_sbs_score.cli "$@" --jobs 4
+PYTHONPATH=src python -m squid_optimizer.cli "$@" --jobs 4

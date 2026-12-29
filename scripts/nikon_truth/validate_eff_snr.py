@@ -92,7 +92,7 @@ def main():
     ft = pd.read_parquet(BASE_DIR / "out" / "features_vs_truth.parquet")
     lib = pd.read_csv(BASE_DIR / "truth" / "zion_lib.tsv", sep="\t")["prefix_map"].dropna().unique()
     model = json.loads(
-        (BASE_DIR / "squid-sbs-score" / "src" / "squid_sbs_score" / "snr_model.json").read_text()
+        (BASE_DIR / "squid-optimizer" / "src" / "squid_optimizer" / "snr_model.json").read_text()
     )
     rng = np.random.default_rng(42)
     barcodes = np.array([list(b) for b in rng.choice(lib, size=4000, replace=False)])

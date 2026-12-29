@@ -8,8 +8,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from squid_sbs_score import BASES, PAIRS
-from squid_sbs_score.io import list_fields, load_field, pick_central_fields, pick_fields
+from squid_optimizer import BASES, PAIRS
+from squid_optimizer.io import list_fields, load_field, pick_central_fields, pick_fields
 
 SAT_LIMIT = 0.001
 MIX_L1_LIMIT = 0.30
@@ -17,7 +17,7 @@ MIX_L1_LIMIT = 0.30
 
 def run_field(job: tuple) -> dict:
     """Detect spots on one field and return its bases table, peak scores and nuclei count."""
-    from squid_sbs_score.call import detect_spots, saturation, segment
+    from squid_optimizer.call import detect_spots, saturation, segment
 
     acq, well, fov, crop, params = job
     data = load_field(acq, well, fov, crop)
@@ -39,8 +39,8 @@ def run_field(job: tuple) -> dict:
 
 def score_field(res: dict, params, reads_per_nucleus: float | None, threshold: float | None, mix):
     """Call reads on one field at a matched read density or a fixed threshold, then summarize."""
-    from squid_sbs_score.call import call, spot_saturation
-    from squid_sbs_score.score import select_reads, summarize
+    from squid_optimizer.call import call, spot_saturation
+    from squid_optimizer.score import select_reads, summarize
 
     bases = res["bases"]
     if threshold is not None:
@@ -88,8 +88,8 @@ def plot_ratios(reads: pd.DataFrame, path: Path, title: str) -> None:
 
 def cmd_score(args: argparse.Namespace) -> None:
     """Score one acquisition and write score.json, fields.tsv, reads.parquet and ratios.png."""
-    from squid_sbs_score.call import CallParams
-    from squid_sbs_score.score import summarize
+    from squid_optimizer.call import CallParams
+    from squid_optimizer.score import summarize
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -247,7 +247,7 @@ def cmd_compare(args: argparse.Namespace) -> None:
 
 
 def _check_field(job: tuple) -> dict:
-    from squid_sbs_score.check import check_field
+    from squid_optimizer.check import check_field
 
     acq, well, fov, crop, params, target = job
     return {
@@ -259,7 +259,7 @@ def _check_field(job: tuple) -> dict:
 
 def cmd_check(args: argparse.Namespace) -> None:
     """Preflight: segmentation, saturation, focus and spot density on a few fields."""
-    from squid_sbs_score.call import CallParams
+    from squid_optimizer.call import CallParams
 
     params = CallParams(nuclei_area_min=args.nuclei_area[0], nuclei_area_max=args.nuclei_area[1])
     fields = pick_fields(list_fields(args.acq, args.wells), args.fields)
@@ -285,7 +285,7 @@ def cmd_check(args: argparse.Namespace) -> None:
 
 
 def _snr_field(job: tuple) -> dict:
-    from squid_sbs_score.snr import channel_features
+    from squid_optimizer.snr import channel_features
 
     acq, well, fov, crop, params = job
     return {"well": well, "fov": fov, **channel_features(load_field(acq, well, fov, crop), params)}
@@ -304,8 +304,8 @@ def _map_jobs(fn, jobs: list, n_jobs: int) -> list:
 
 def cmd_optimize(args: argparse.Namespace) -> None:
     """Rank one or more SBS acquisitions of one cycle by post-unmixing effective SNR."""
-    from squid_sbs_score.call import CallParams
-    from squid_sbs_score.snr import SAT_LIMIT, advise, unmixed_metrics
+    from squid_optimizer.call import CallParams
+    from squid_optimizer.snr import SAT_LIMIT, advise, unmixed_metrics
 
     params = CallParams(nuclei_area_min=args.nuclei_area[0], nuclei_area_max=args.nuclei_area[1])
     rows, tips, details = [], {}, {}
@@ -367,7 +367,7 @@ def cmd_optimize(args: argparse.Namespace) -> None:
 
 
 def _phenotype_field(job: tuple) -> dict:
-    from squid_sbs_score.phenotype import evaluate_phenotype_field, load_phenotype_field
+    from squid_optimizer.phenotype import evaluate_phenotype_field, load_phenotype_field
 
     acq, well, fov, channels, dapi_ch, cyto_ch, crop, params = job
     imgs = load_phenotype_field(acq, well, fov, channels, crop)
@@ -376,8 +376,8 @@ def _phenotype_field(job: tuple) -> dict:
 
 def cmd_optimize_phenotype(args: argparse.Namespace) -> None:
     """Segment nuclei/cells with brieflow and rank phenotype acquisitions by compartment SNR."""
-    from squid_sbs_score.call import CallParams
-    from squid_sbs_score.phenotype import (
+    from squid_optimizer.call import CallParams
+    from squid_optimizer.phenotype import (
         SAT_LIMIT,
         advise_phenotype,
         list_phenotype_fields,
@@ -445,15 +445,15 @@ def cmd_optimize_phenotype(args: argparse.Namespace) -> None:
 
 
 def _pair_field(job: tuple):
-    from squid_sbs_score.pair import call_pair
+    from squid_optimizer.pair import call_pair
 
     return call_pair(*job)
 
 
 def cmd_pair(args: argparse.Namespace) -> None:
     """Before/after same-base test on two acquisitions of the same fields."""
-    from squid_sbs_score.call import CallParams
-    from squid_sbs_score.pair import summarize_pair
+    from squid_optimizer.call import CallParams
+    from squid_optimizer.pair import summarize_pair
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -487,7 +487,7 @@ def cmd_pair(args: argparse.Namespace) -> None:
 
 
 def _report_sbs_field(job: tuple) -> dict:
-    from squid_sbs_score.report import sbs_field
+    from squid_optimizer.report import sbs_field
 
     acq, well, fov, crop, params = job
     return {"well": well, "fov": fov, **sbs_field(load_field(acq, well, fov, crop), params)}
@@ -495,9 +495,9 @@ def _report_sbs_field(job: tuple) -> dict:
 
 def cmd_report(args: argparse.Namespace) -> None:
     """Report on an existing acquisition: spots and reads per nucleus (SBS) or segmentation."""
-    from squid_sbs_score import report as rp
-    from squid_sbs_score.call import CallParams
-    from squid_sbs_score.phenotype import list_phenotype_fields
+    from squid_optimizer import report as rp
+    from squid_optimizer.call import CallParams
+    from squid_optimizer.phenotype import list_phenotype_fields
 
     info = rp.acquisition_info(args.acq)
     area = args.nuclei_area or rp.nuclei_area_limits(info["magnification"])
@@ -550,7 +550,7 @@ def cmd_report(args: argparse.Namespace) -> None:
 
 def cmd_ui(args: argparse.Namespace) -> None:
     """Launch the local Squid Optical Optimizer web UI."""
-    from squid_sbs_score.web.server import serve
+    from squid_optimizer.web.server import serve
 
     serve(host=args.host, port=args.port, open_browser=not args.no_browser)
 

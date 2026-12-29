@@ -1,4 +1,5 @@
 """Per-nucleus accuracy of Squid brieflow calls against the Nikon cycle-15 truth, for every field and setting."""
+
 import glob, os, sys, traceback
 from multiprocessing import Pool
 from pathlib import Path
@@ -6,32 +7,69 @@ import numpy as np, pandas as pd, tifffile
 
 M = "/home/cephla/Documents/matteo_opt"
 STD = {"G": "MiSeq_G", "T": "MiSeq_T", "A": "MiSeq_A", "C": "MiSeq_C"}
-OUT = Path("out/truth"); OUT.mkdir(parents=True, exist_ok=True)
+OUT = Path("out/truth")
+OUT.mkdir(parents=True, exist_ok=True)
 
 
 def jobs():
     js = []
+
     def add(run, setting, folder, chmap=STD):
         for f in sorted(glob.glob(f"{folder}/*_0_DAPI.tiff")):
             well, fov = os.path.basename(f).split("_")[:2]
-            js.append(dict(run=run, setting=setting, folder=folder, well=well, fov=int(fov), chmap=chmap))
-    for b, s in [("R1", "300/300/100/100"), ("R2", "300/300/100/100"), ("R3", "300/300/100/100"), ("S1", "600/600/300/300"), ("S2", "1200/1200/600/600"),
-                 ("S3", "300/300/300/300"), ("S4", "600/600/100/100"), ("S5", "1200/1200/300/300"), ("S6", "900/900/600/600")]:
+            js.append(
+                dict(run=run, setting=setting, folder=folder, well=well, fov=int(fov), chmap=chmap)
+            )
+
+    for b, s in [
+        ("R1", "300/300/100/100"),
+        ("R2", "300/300/100/100"),
+        ("R3", "300/300/100/100"),
+        ("S1", "600/600/300/300"),
+        ("S2", "1200/1200/600/600"),
+        ("S3", "300/300/300/300"),
+        ("S4", "600/600/100/100"),
+        ("S5", "1200/1200/300/300"),
+        ("S6", "900/900/600/600"),
+    ]:
         add("20_grid", s, f"{M}/20_exposure_grid/{b}/0")
-    for b, s in [("C_R", "300/300/100/100"), ("C_S4", "600/600/100/100"), ("C_G800", "800/800/100/100"), ("C_S4lowA", "600/600/100/100 638@60%")]:
+    for b, s in [
+        ("C_R", "300/300/100/100"),
+        ("C_S4", "600/600/100/100"),
+        ("C_G800", "800/800/100/100"),
+        ("C_S4lowA", "600/600/100/100 638@60%"),
+    ]:
         add("30_confirm", s, f"{M}/30_confirm/{b}/0")
-    for b, s in [("R", "300/300/100/100"), ("T600", "300/600/100/100"), ("T1200", "300/1200/100/100"), ("T2000", "300/2000/100/100"),
-                 ("C300", "300/300/100/300"), ("C600", "300/300/100/600"), ("T1200C300", "300/1200/100/300")]:
+    for b, s in [
+        ("R", "300/300/100/100"),
+        ("T600", "300/600/100/100"),
+        ("T1200", "300/1200/100/100"),
+        ("T2000", "300/2000/100/100"),
+        ("C300", "300/300/100/300"),
+        ("C600", "300/300/100/600"),
+        ("T1200C300", "300/1200/100/300"),
+    ]:
         add("50_perchannel", s, f"{M}/50_perchannel/{b}/0")
-    for b, s in [("R", "300/300/100/100"), ("TC", "300/600/100/300"), ("T450C", "300/450/100/300"), ("T800C", "300/800/100/300")]:
+    for b, s in [
+        ("R", "300/300/100/100"),
+        ("TC", "300/600/100/300"),
+        ("T450C", "300/450/100/300"),
+        ("T800C", "300/800/100/300"),
+    ]:
         add("60_combo", s, f"{M}/60_combo/{b}/0")
     add("40_unmix", "300/300/100/100", f"{M}/40_unmix/0")
     P = f"{M}/70_paired/0"
-    for s, m in [("300/300/100/100", dict(G="G300a", T="T300a", A="A100a", C="C100a")), ("300/300/100/100 (repeat, last)", dict(G="G300b", T="T300b", A="A100b", C="C100b")),
-                 ("300/600/100/100", dict(G="G300a", T="T600", A="A100a", C="C100a")), ("300/300/100/300", dict(G="G300a", T="T300a", A="A100a", C="C300")),
-                 ("300/600/100/300", dict(G="G300a", T="T600", A="A100a", C="C300")), ("300/600/100/400", dict(G="G300a", T="T600", A="A100a", C="C400")),
-                 ("300/600/100/500", dict(G="G300a", T="T600", A="A100a", C="C500")), ("300/300/100/400", dict(G="G300a", T="T300a", A="A100a", C="C400")),
-                 ("300/300/100/500", dict(G="G300a", T="T300a", A="A100a", C="C500"))]:
+    for s, m in [
+        ("300/300/100/100", dict(G="G300a", T="T300a", A="A100a", C="C100a")),
+        ("300/300/100/100 (repeat, last)", dict(G="G300b", T="T300b", A="A100b", C="C100b")),
+        ("300/600/100/100", dict(G="G300a", T="T600", A="A100a", C="C100a")),
+        ("300/300/100/300", dict(G="G300a", T="T300a", A="A100a", C="C300")),
+        ("300/600/100/300", dict(G="G300a", T="T600", A="A100a", C="C300")),
+        ("300/600/100/400", dict(G="G300a", T="T600", A="A100a", C="C400")),
+        ("300/600/100/500", dict(G="G300a", T="T600", A="A100a", C="C500")),
+        ("300/300/100/400", dict(G="G300a", T="T300a", A="A100a", C="C400")),
+        ("300/300/100/500", dict(G="G300a", T="T300a", A="A100a", C="C500")),
+    ]:
         add("70_paired", s, P, m)
     return js
 
@@ -45,11 +83,15 @@ def run(job):
         sys.path.insert(0, "truth")
         import register as R
         from skimage.measure import regionprops_table
-        from squid_sbs_score.call import CallParams, segment, detect_spots, call
-        from squid_sbs_score.score import select_reads
+        from squid_optimizer.call import CallParams, segment, detect_spots, call
+        from squid_optimizer.score import select_reads
+
         p = CallParams()
         stem = f"{job['folder']}/{job['well']}_{job['fov']}_0_"
-        data = np.array([tifffile.imread(stem + "DAPI.tiff")] + [tifffile.imread(stem + job["chmap"][b] + ".tiff") for b in "GTAC"])
+        data = np.array(
+            [tifffile.imread(stem + "DAPI.tiff")]
+            + [tifffile.imread(stem + job["chmap"][b] + ".tiff") for b in "GTAC"]
+        )
         nuc = segment(data[0], p)
         rp = regionprops_table(nuc, properties=("label", "centroid"))
         well, x, y = R.positions()[job["fov"]]
@@ -73,8 +115,15 @@ def run(job):
             reads = call(sel, peaks, p)
             if reads.empty:
                 continue
-            reads = reads[reads.cell > 0].sort_values("peak", ascending=False).drop_duplicates("cell")
-            m = pairs.merge(reads[["cell", "barcode", "peak", "Q_0", "G", "T", "A", "C", "i", "j"]], left_on="label", right_on="cell", how="left")
+            reads = (
+                reads[reads.cell > 0].sort_values("peak", ascending=False).drop_duplicates("cell")
+            )
+            m = pairs.merge(
+                reads[["cell", "barcode", "peak", "Q_0", "G", "T", "A", "C", "i", "j"]],
+                left_on="label",
+                right_on="cell",
+                how="left",
+            )
             m["mode"], m["thr_used"] = mode, used
             rows.append(m)
         df = pd.concat(rows, ignore_index=True)

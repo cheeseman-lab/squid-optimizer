@@ -3,7 +3,7 @@
 import numpy as np
 import pandas as pd
 
-from squid_sbs_score import BASES
+from squid_optimizer import BASES
 
 
 def score_images(
@@ -19,7 +19,7 @@ def score_images(
     Returns the pooled metrics dict from `score.summarize` plus per-field rows and saturation.
     `score` is min(G/T, A/C) Ashman D at the matched read density; higher is better.
     """
-    from squid_sbs_score.call import (
+    from squid_optimizer.call import (
         CallParams,
         call,
         detect_spots,
@@ -27,7 +27,7 @@ def score_images(
         segment,
         spot_saturation,
     )
-    from squid_sbs_score.score import select_reads, summarize
+    from squid_optimizer.score import select_reads, summarize
 
     params = CallParams(**call_params)
     rows, all_reads, n_nuclei = [], [], 0

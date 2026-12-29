@@ -1,5 +1,6 @@
 """Pair Squid nuclei with Nikon nuclei (plate 4): coarse density match of one anchor tile, neighbours
 placed from Nikon stage offsets, patch-wise fine shifts -> affine, then mutual nearest neighbours."""
+
 import itertools, json
 import numpy as np, pandas as pd
 from scipy import ndimage as ndi
@@ -10,12 +11,22 @@ from skimage.registration import phase_cross_correlation
 SQ_UM, NK_UM, NK_N = 0.94, 1.3, 1200
 FIELD_UM = 4168 * SQ_UM
 _nk = None
-STAGE_M = None  # 2x2 signed permutation: Nikon stage delta (x, y) um -> Squid image delta (row, col) um
+STAGE_M = (
+    None  # 2x2 signed permutation: Nikon stage delta (x, y) um -> Squid image delta (row, col) um
+)
 
 
 def positions():
-    pos = {i: (p["well"], p["x"], p["y"]) for i, p in enumerate(json.load(open("runs/positions_4x.json")))}
-    pos.update({p["fov"]: (p["well"], p["x"], p["y"]) for p in json.load(open("runs/positions_round2.json"))})
+    pos = {
+        i: (p["well"], p["x"], p["y"])
+        for i, p in enumerate(json.load(open("runs/positions_4x.json")))
+    }
+    pos.update(
+        {
+            p["fov"]: (p["well"], p["x"], p["y"])
+            for p in json.load(open("runs/positions_round2.json"))
+        }
+    )
     return pos
 
 
@@ -49,14 +60,15 @@ def fine_affine(P, sq_pts, sq_tree):
         src, dst = [], []
         for r in range(lo[0], hi[0] - psz + 1, psz // 2):
             for c in range(lo[1], hi[1] - psz + 1, psz // 2):
-                a, b = sq_img[r:r + psz, c:c + psz], nk_img[r:r + psz, c:c + psz]
+                a, b = sq_img[r : r + psz, c : c + psz], nk_img[r : r + psz, c : c + psz]
                 if b.sum() < 40 or a.sum() < 40:
                     continue
                 sh, _, _ = phase_cross_correlation(a, b, upsample_factor=4, normalization=None)
                 if np.abs(sh).max() > psz / 3:
                     continue
                 ctr = np.array([r + psz / 2, c + psz / 2]) * px
-                src.append(ctr); dst.append(ctr + sh * px)
+                src.append(ctr)
+                dst.append(ctr + sh * px)
         nP = len(src)
         if nP < 4:
             return None, nP
@@ -94,9 +106,20 @@ def pair_tile(g, origin_um, sq_pts, sq_tree):
     back = cKDTree(Q).query(sq_tree.data[idx])[1]
     mutual = (back == np.arange(len(Q))) & (d < 3.5)
     frac = mutual.sum() / max(inside.sum(), 1)
-    return dict(frac=frac, n_inside=int(inside.sum()), origin=(A @ np.r_[origin_um, 1])[:2] if False else origin_um + A[:2, 2],
-                rot_deg=float(np.degrees(np.arctan2(A[1, 0], A[0, 0]))),
-                pairs=pd.DataFrame({"sq": idx[mutual], "nk": g.index.to_numpy()[mutual], "d_um": d[mutual], "tile": int(g.tile.iloc[0])}))
+    return dict(
+        frac=frac,
+        n_inside=int(inside.sum()),
+        origin=(A @ np.r_[origin_um, 1])[:2] if False else origin_um + A[:2, 2],
+        rot_deg=float(np.degrees(np.arctan2(A[1, 0], A[0, 0]))),
+        pairs=pd.DataFrame(
+            {
+                "sq": idx[mutual],
+                "nk": g.index.to_numpy()[mutual],
+                "d_um": d[mutual],
+                "tile": int(g.tile.iloc[0]),
+            }
+        ),
+    )
 
 
 def register_field(sq_i, sq_j, well, x_mm, y_mm, verbose=False):
@@ -122,19 +145,33 @@ def register_field(sq_i, sq_j, well, x_mm, y_mm, verbose=False):
         if best[0] > 0.5:
             break
     if best is None or best[0] < 0.35:
-        if verbose: print("no anchor", best)
+        if verbose:
+            print("no anchor", best)
         return pd.DataFrame(columns=["sq", "nk", "d_um", "tile"]), None
     score, anchor, a_um, b_um = best
     res = pair_tile(nkw[nkw.tile == anchor], np.array([a_um, b_um]), sq_pts, sq_tree)
     if res is None or res["frac"] < 0.5:
-        if verbose: print("anchor failed fine registration", anchor, None if res is None else res["frac"])
+        if verbose:
+            print("anchor failed fine registration", anchor, None if res is None else res["frac"])
         return pd.DataFrame(columns=["sq", "nk", "d_um", "tile"]), None
-    if verbose: print(f"anchor tile {anchor}: coarse {score:.2f}, paired {len(res['pairs'])} ({res['frac']:.0%}), rot {res['rot_deg']:.2f} deg, median d {res['pairs'].d_um.median():.2f} um")
+    if verbose:
+        print(
+            f"anchor tile {anchor}: coarse {score:.2f}, paired {len(res['pairs'])} ({res['frac']:.0%}), rot {res['rot_deg']:.2f} deg, median d {res['pairs'].d_um.median():.2f} um"
+        )
     a0 = res["origin"]
     out = [res["pairs"]]
-    near = tiles[(abs(tiles.tx - tiles.tx[anchor]) < 4500) & (abs(tiles.ty - tiles.ty[anchor]) < 4500)].drop(anchor)
-    hyps = [STAGE_M] if STAGE_M is not None else [np.array(m) for m in
-            [[[s1, 0], [0, s2]] for s1, s2 in itertools.product((1, -1), repeat=2)] + [[[0, s1], [s2, 0]] for s1, s2 in itertools.product((1, -1), repeat=2)]]
+    near = tiles[
+        (abs(tiles.tx - tiles.tx[anchor]) < 4500) & (abs(tiles.ty - tiles.ty[anchor]) < 4500)
+    ].drop(anchor)
+    hyps = (
+        [STAGE_M]
+        if STAGE_M is not None
+        else [
+            np.array(m)
+            for m in [[[s1, 0], [0, s2]] for s1, s2 in itertools.product((1, -1), repeat=2)]
+            + [[[0, s1], [s2, 0]] for s1, s2 in itertools.product((1, -1), repeat=2)]
+        ]
+    )
     scored = []
     for M in hyps:
         got = []
@@ -149,7 +186,13 @@ def register_field(sq_i, sq_j, well, x_mm, y_mm, verbose=False):
     n, M, got = max(scored, key=lambda s: s[0])
     if STAGE_M is None and n > 500:
         STAGE_M = M
-        if verbose: print("stage matrix chosen", M.tolist(), "pairs per hypothesis", [s[0] for s in scored])
+        if verbose:
+            print("stage matrix chosen", M.tolist(), "pairs per hypothesis", [s[0] for s in scored])
     out += got
-    pairs = pd.concat(out, ignore_index=True).sort_values("d_um").drop_duplicates("sq").drop_duplicates("nk")
+    pairs = (
+        pd.concat(out, ignore_index=True)
+        .sort_values("d_um")
+        .drop_duplicates("sq")
+        .drop_duplicates("nk")
+    )
     return pairs, anchor

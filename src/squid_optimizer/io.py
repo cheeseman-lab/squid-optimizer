@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import tifffile
 
-from squid_sbs_score import CHANNELS
+from squid_optimizer import CHANNELS
 
 FIELD_RE = re.compile(r"([A-Z]\d+)_(\d+)_0_DAPI\.tiff$")
 

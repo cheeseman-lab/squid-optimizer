@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from sklearn.mixture import GaussianMixture
 
-from squid_sbs_score import BASES, PAIRS
+from squid_optimizer import BASES, PAIRS
 
 UNIFORM_MIX = {b: 0.25 for b in BASES}
 

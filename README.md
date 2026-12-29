@@ -1,9 +1,15 @@
-# squid-sbs-score
+# squid-optimizer
 
-Scores one cycle of SBS imaging on the Squid, with no ground truth, so an imaging-settings loop
-has a number to optimize. It runs the brieflow SBS functions (`log_filter`,
-`compute_standard_deviation`, `find_peaks`, `max_filter`, `extract_bases`, `call_reads`) on
-DAPI + G/T/A/C images and reports how well the two dyes on each laser separate at called spots.
+Checks one round of Squid imaging with brieflow's own functions and no ground truth. Two uses:
+
+- `report`: on an acquisition that already exists, say whether there are enough spots and reads per
+  nucleus (SBS) or whether it segments (phenotype).
+- `optimize`, `optimize-phenotype`, `ui`: compare imaging settings, on saved folders or live on the
+  scope, so a settings loop has a number to optimize.
+
+For SBS it runs the brieflow functions (`log_filter`, `compute_standard_deviation`, `find_peaks`,
+`max_filter`, `extract_bases`, `call_reads`) on DAPI + G/T/A/C images. The repo was called
+`squid-sbs-score` until 2026-12-29.
 
 Read `HANDOFF.md` first: it has what is already known about this scope, the baseline numbers, and
 answers to the questions the scope session asked.
@@ -17,7 +23,7 @@ On the cluster:
 
 ```bash
 eval "$(conda shell.bash hook)" && conda activate brieflow_zion
-cd /lab/barcheese01/mdiberna/squid-sbs-score
+cd /lab/barcheese01/mdiberna/squid-optimizer
 export PYTHONPATH=src
 ```
 
@@ -26,7 +32,7 @@ On another machine (for example the scope computer):
 ```bash
 git clone --branch v1.5.1 https://github.com/cheeseman-lab/brieflow
 export BRIEFLOW_WORKFLOW=$PWD/brieflow/workflow
-pip install -e /path/to/squid-sbs-score
+pip install -e /path/to/squid-optimizer
 ```
 
 `BRIEFLOW_WORKFLOW` defaults to the cluster path, so it must be set anywhere else.
@@ -39,7 +45,7 @@ or phenotype round from the channel names, reads the objective from `acquisition
 and prints a summary with WARN lines:
 
 ```bash
-python -m squid_sbs_score.cli report <acquisition folder> --fields 4 --jobs 4 --out out/<name>
+python -m squid_optimizer.cli report <acquisition folder> --fields 4 --jobs 4 --out out/<name>
 ```
 
 For an SBS round: nuclei per field, fraction of nuclei with a read and reads per nucleus at
@@ -55,7 +61,7 @@ Check a few fields before committing to a run (nuclei, segmentation threshold, f
 spots per nucleus; prints a WARN line per broken field):
 
 ```bash
-python -m squid_sbs_score.cli check --acq <acquisition folder> --fields 4 --jobs 4
+python -m squid_optimizer.cli check --acq <acquisition folder> --fields 4 --jobs 4
 ```
 
 Rank settings from one cycle, or preflight a single acquisition (`optimize`). It measures each base
@@ -65,22 +71,22 @@ settings held out of the fit it ranks correct calls per nucleus at Spearman 0.8;
 G/T confusion, which is optical on this scope. Saturated acquisitions are ranked last.
 
 ```bash
-python -m squid_sbs_score.cli optimize --acq <acq A> <acq B> <acq C> --fields 4 --jobs 4
+python -m squid_optimizer.cli optimize --acq <acq A> <acq B> <acq C> --fields 4 --jobs 4
 ```
 
 Score a saved Squid acquisition (`<acq>/0/<well>_<fov>_0_<DAPI|MiSeq_G|T|A|C>.tiff`):
 
 ```bash
-python -m squid_sbs_score.cli score --acq <acquisition folder> --out out/<name> --fields 8 --jobs 4
-python -m squid_sbs_score.cli compare out/*          # one row per run, best first
+python -m squid_optimizer.cli score --acq <acquisition folder> --out out/<name> --fields 8 --jobs 4
+python -m squid_optimizer.cli compare out/*          # one row per run, best first
 sbatch run_score.sbatch score --acq <acquisition folder> --out out/<name> --fields 8   # on Slurm
-python -m squid_sbs_score.cli pair --before <acq cycle N> --after <acq cycle N+1> --out out/<name> --fields 8
+python -m squid_optimizer.cli pair --before <acq cycle N> --after <acq cycle N+1> --out out/<name> --fields 8
 ```
 
 Score images held in memory, straight from the camera:
 
 ```python
-from squid_sbs_score.api import score_images
+from squid_optimizer.api import score_images
 result = score_images([field1, field2, field3])   # each (5, I, J): DAPI, G, T, A, C
 result["score"], result["GT_ashman_d"], result["AC_ashman_d"], result["frac_nuclei_with_read"]
 ```
