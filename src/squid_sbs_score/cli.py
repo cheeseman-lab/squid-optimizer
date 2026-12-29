@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from squid_sbs_score import BASES, PAIRS
-from squid_sbs_score.io import list_fields, load_field, pick_fields
+from squid_sbs_score.io import list_fields, load_field, pick_central_fields, pick_fields
 
 SAT_LIMIT = 0.001
 MIX_L1_LIMIT = 0.30
@@ -486,6 +486,68 @@ def cmd_pair(args: argparse.Namespace) -> None:
     print(json.dumps(result, indent=2))
 
 
+def _report_sbs_field(job: tuple) -> dict:
+    from squid_sbs_score.report import sbs_field
+
+    acq, well, fov, crop, params = job
+    return {"well": well, "fov": fov, **sbs_field(load_field(acq, well, fov, crop), params)}
+
+
+def cmd_report(args: argparse.Namespace) -> None:
+    """Report on an existing acquisition: spots and reads per nucleus (SBS) or segmentation."""
+    from squid_sbs_score import report as rp
+    from squid_sbs_score.call import CallParams
+    from squid_sbs_score.phenotype import list_phenotype_fields
+
+    info = rp.acquisition_info(args.acq)
+    area = args.nuclei_area or rp.nuclei_area_limits(info["magnification"])
+    params = CallParams(nuclei_area_min=area[0], nuclei_area_max=area[1])
+    kind = args.kind if args.kind != "auto" else rp.detect_kind(args.acq)
+    if kind == "sbs":
+        fields = pick_central_fields(list_fields(args.acq, args.wells), args.fields)
+        if not fields:
+            raise SystemExit(f"no complete SBS fields found under {args.acq}")
+        jobs = [(args.acq, w, f, args.crop, params) for w, f in fields]
+        rows = _map_jobs(_report_sbs_field, jobs, args.jobs)
+        summary, warn = rp.summarize_sbs(rows)
+        cols = ["well", "fov", "n_nuclei", "frac_nuclei_with_read", "reads_per_nucleus"]
+        cols += ["candidate_spots_per_nucleus", "focus"] + [f"snr_{b}" for b in BASES]
+    else:
+        all_fields, channels = list_phenotype_fields(args.acq, args.channels, args.wells)
+        fields = pick_central_fields(all_fields, args.fields)
+        if not fields:
+            raise SystemExit(f"no complete fields found under {args.acq}")
+        if args.dapi_channel not in channels:
+            raise SystemExit(f"DAPI channel {args.dapi_channel!r} not found in {channels}")
+        jobs = [
+            (args.acq, w, f, channels, args.dapi_channel, args.cyto_channel, args.crop, params)
+            for w, f in fields
+        ]
+        rows = _map_jobs(_phenotype_field, jobs, args.jobs)
+        summary, warn = rp.summarize_phenotype(rows, channels)
+        cols = ["well", "fov", "n_nuclei", "n_cells", "nuclei_area_median", "focus"]
+        cols += [f"snr_{c}" for c in channels]
+    per_field = pd.DataFrame(rows)
+    per_field = per_field[[c for c in cols if c in per_field]]
+    print(rp.format_report(str(args.acq), info, summary, warn, per_field))
+    if args.out:
+        Path(args.out).mkdir(parents=True, exist_ok=True)
+        keep = [{k: v for k, v in r.items() if k != "bright_spots"} for r in rows]
+        (Path(args.out) / "report.json").write_text(
+            json.dumps(
+                {
+                    "acquisition": str(args.acq),
+                    "info": info,
+                    "summary": summary,
+                    "warnings": warn,
+                    "fields": keep,
+                },
+                indent=2,
+                default=float,
+            )
+        )
+
+
 def cmd_ui(args: argparse.Namespace) -> None:
     """Launch the local Squid Optical Optimizer web UI."""
     from squid_sbs_score.web.server import serve
@@ -588,6 +650,28 @@ def main() -> None:
     op.add_argument("--nuclei-area", type=int, nargs=2, default=[20, 700], metavar=("MIN", "MAX"))
     op.add_argument("--jobs", type=int, default=1)
     op.set_defaults(func=cmd_optimize_phenotype)
+    r = sub.add_parser(
+        "report",
+        help="existing acquisition: spots and reads per nucleus (SBS), or segmentation (phenotype)",
+    )
+    r.add_argument("acq", help="acquisition folder (the one holding `0/`)")
+    r.add_argument("--kind", choices=["auto", "sbs", "phenotype"], default="auto")
+    r.add_argument("--out")
+    r.add_argument("--wells", nargs="+")
+    r.add_argument("--fields", type=int, default=4, help="fields to sample across the run")
+    r.add_argument("--crop", type=int)
+    r.add_argument(
+        "--nuclei-area",
+        type=int,
+        nargs=2,
+        metavar=("MIN", "MAX"),
+        help="nucleus area limits in px (default: scaled from 20-700 at 4x by the objective)",
+    )
+    r.add_argument("--channels", nargs="+", help="phenotype channels (default: all found)")
+    r.add_argument("--dapi-channel", default="DAPI")
+    r.add_argument("--cyto-channel", help="phenotype cell stain; adds cell segmentation")
+    r.add_argument("--jobs", type=int, default=1)
+    r.set_defaults(func=cmd_report)
     c = sub.add_parser("compare", help="tabulate several scored acquisitions")
     c.add_argument("dirs", nargs="+")
     c.add_argument(

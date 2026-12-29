@@ -28,7 +28,7 @@ BASES_ALPHA = ("A", "C", "G", "T")  # exact column order used by brieflow call_r
 GTAC_TO_ALPHA = [2, 3, 0, 1]  # index into (G, T, A, C) -> (A, C, G, T)
 
 
-def channel_features(data: np.ndarray, params) -> dict:
+def channel_features(data: np.ndarray, params, nuclei: np.ndarray | None = None) -> dict:
     """Signal, noise, saturation and bright spot vectors for one (5, I, J) field (DAPI, G, T, A, C)."""
     from lib.sbs.compute_standard_deviation import compute_standard_deviation
     from lib.sbs.find_peaks import find_peaks
@@ -37,7 +37,8 @@ def channel_features(data: np.ndarray, params) -> dict:
 
     from squid_sbs_score.call import segment
 
-    nuclei = segment(data[0], params)
+    if nuclei is None:
+        nuclei = segment(data[0], params)
     n = int(nuclei.max())
     out = {"n_nuclei": n}
     if n < 100:

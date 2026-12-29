@@ -33,6 +33,24 @@ pip install -e /path/to/squid-sbs-score
 
 ## Use
 
+Report on an acquisition that already exists (the quickest way to ask "are there enough spots per
+cell" or "does this segment"). It samples a few fields from the middle of the wells, detects an SBS
+or phenotype round from the channel names, reads the objective from `acquisition parameters.json`
+and prints a summary with WARN lines:
+
+```bash
+python -m squid_sbs_score.cli report <acquisition folder> --fields 4 --jobs 4 --out out/<name>
+```
+
+For an SBS round: nuclei per field, fraction of nuclei with a read and reads per nucleus at
+`threshold_peaks` 200, candidate spots per nucleus, called base mix, and per-base signal-to-noise
+before and after brieflow's unmixing. For a phenotype round (z-stacks are max-projected): nuclei per
+field, nucleus area, focus, saturation and the share of the camera range each channel uses;
+`--cyto-channel <name>` adds brieflow's watershed cell segmentation on that stain. The per-channel
+"contrast" of a phenotype stain is cells against the gaps between them, so it means little on a
+confluent field. The warning levels are loose and are not yet calibrated against mapping rates.
+
+
 Check a few fields before committing to a run (nuclei, segmentation threshold, focus, saturation,
 spots per nucleus; prints a WARN line per broken field):
 

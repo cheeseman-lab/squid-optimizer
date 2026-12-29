@@ -19,7 +19,9 @@ from squid_sbs_score.call import CallParams, nuclei_threshold
 from squid_sbs_score.check import MAX_THRESHOLD_SHIFT, MIN_NUCLEI, focus_metric
 from squid_sbs_score.io import image_dir
 
-TIFF_RE = re.compile(r"^([A-Z]\d+)_(\d+)_0_(.+)\.tiff$")
+TIFF_RE = re.compile(
+    r"^([A-Z]\d+)_(\d+)_0_(.+)\.tiff$"
+)  # z plane 0; other planes are found on load
 SAT_LIMIT = 1e-3
 MIN_COMPARTMENT_SNR = 8.0
 MIN_DYNAMIC_RANGE = 0.05
@@ -27,15 +29,16 @@ MAX_DYNAMIC_RANGE = 0.85
 MAX_SHIFT_PX = 2.0
 
 
+def _names(acq: str | Path) -> list[str]:
+    """One directory listing; a per-file `exists` is far too slow on a network mount."""
+    import os
+
+    return os.listdir(image_dir(acq))
+
+
 def discover_channels(acq: str | Path) -> list[str]:
     """Return sorted list of channel names present in `<acq>/0/<well>_<fov>_0_<channel>.tiff`."""
-    folder = image_dir(acq)
-    chans = set()
-    for f in folder.glob("*_0_*.tiff"):
-        m = TIFF_RE.match(f.name)
-        if m:
-            chans.add(m.group(3))
-    return sorted(chans)
+    return sorted({m.group(3) for m in map(TIFF_RE.match, _names(acq)) if m})
 
 
 def list_phenotype_fields(
@@ -44,20 +47,12 @@ def list_phenotype_fields(
     wells: list[str] | None = None,
 ) -> tuple[list[tuple[str, int]], list[str]]:
     """List (well, fov) pairs that contain all requested (or auto-discovered) channels."""
-    folder = image_dir(acq)
-    chans = channels or discover_channels(folder)
-    if not chans:
-        return [], []
-    anchor = chans[0]
-    fields = []
-    for f in folder.glob(f"*_0_{anchor}.tiff"):
-        m = TIFF_RE.match(f.name)
-        if not m or (wells and m.group(1) not in wells):
-            continue
-        well, fov = m.group(1), int(m.group(2))
-        if all((folder / f"{well}_{fov}_0_{c}.tiff").exists() for c in chans):
-            fields.append((well, fov))
-    return sorted(fields), chans
+    found: dict[tuple[str, int], set[str]] = {}
+    for m in map(TIFF_RE.match, _names(acq)):
+        if m and not (wells and m.group(1) not in wells):
+            found.setdefault((m.group(1), int(m.group(2))), set()).add(m.group(3))
+    chans = channels or sorted(set().union(*found.values())) if found else (channels or [])
+    return sorted(k for k, v in found.items() if set(chans) <= v), list(chans)
 
 
 def load_phenotype_field(
@@ -67,11 +62,18 @@ def load_phenotype_field(
     channels: list[str],
     crop: int | None = None,
 ) -> dict[str, np.ndarray]:
-    """Load one phenotype field as {channel_name: 2D array}, with optional centre crop."""
+    """Load one phenotype field as {channel_name: 2D array}, with optional centre crop.
+
+    A z-stack (`<well>_<fov>_<z>_<channel>.tiff`) is max-projected, as brieflow does.
+    """
     folder = image_dir(acq)
     imgs = {}
     for c in channels:
         arr = tifffile.imread(folder / f"{well}_{fov}_0_{c}.tiff")
+        z = 1
+        while (folder / f"{well}_{fov}_{z}_{c}.tiff").exists():
+            arr = np.maximum(arr, tifffile.imread(folder / f"{well}_{fov}_{z}_{c}.tiff"))
+            z += 1
         if crop and crop < min(arr.shape):
             i0, j0 = (arr.shape[0] - crop) // 2, (arr.shape[1] - crop) // 2
             arr = arr[i0 : i0 + crop, j0 : j0 + crop]
@@ -148,7 +150,14 @@ def evaluate_phenotype_field(
             cyto_only = (cells > 0) & (~nuc_mask)
             cyto_area_med = float(cyto_only.sum() / max(n_cells, 1))
 
-    fg_cell = (cells > 0) if (cells is not None and n_cells >= 50) else nuc_mask
+    if cells is not None and n_cells >= 50:
+        fg_cell = cells > 0
+    elif n_nuclei:
+        # no cell stain: take everything within one nucleus radius of a nucleus as "cell"
+        radius = float(np.sqrt(np.median(nuc_areas) / np.pi))
+        fg_cell = ndi.distance_transform_edt(~nuc_mask) <= radius
+    else:
+        fg_cell = nuc_mask
     bg_mask = ~fg_cell
 
     warnings = []

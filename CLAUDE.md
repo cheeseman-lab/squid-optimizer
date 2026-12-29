@@ -12,7 +12,12 @@ settings. Read `HANDOFF.md` before changing settings on the scope or interpretin
 - `src/squid_sbs_score/score.py`: separation, Q, read rate, base mix
 - `src/squid_sbs_score/pair.py`: before/after same-base test across one chemistry cycle
 - `src/squid_sbs_score/api.py`: `score_images` for arrays in memory
-- `src/squid_sbs_score/cli.py`: `score`, `pair`, `compare`
+- `src/squid_sbs_score/report.py`: `report`, one-round summary of an existing SBS or phenotype run
+- `src/squid_sbs_score/snr.py`: per-base signal-to-noise after unmixing, behind `optimize`
+- `src/squid_sbs_score/phenotype.py`: phenotype segmentation and channel checks
+- `src/squid_sbs_score/web/`: local web UI (`ui`), including the live-scope panel
+- `src/squid_sbs_score/cli.py`: `report`, `check`, `score`, `optimize`, `optimize-phenotype`,
+  `compare`, `pair`, `ui`
 
 ## Development Setup
 
